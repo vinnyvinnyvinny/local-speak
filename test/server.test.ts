@@ -54,7 +54,7 @@ beforeEach(() => {
   });
   vi.mocked(downloadModel).mockReset().mockImplementation(async () => installModel());
   config = {
-    port: 0, host: '127.0.0.1', model: MODEL.name, voice: null, modelTtl: 300, maxChars: 100, allowedHosts: [],
+    port: 0, host: '127.0.0.1', model: MODEL.name, voice: null, modelTtl: 300, maxChars: 100, threads: 3, supertonicSteps: 7, allowedHosts: [],
     cacheDir: mkdtempSync(join(tmpdir(), 'speak-server-')),
   };
   const speech = { speak, loadedModel: () => loaded, unload: async () => { loaded = null; } };
@@ -75,7 +75,7 @@ describe('POST /speak', () => {
       'content-type': 'audio/wav', 'x-speak-model': 'phonon-31m', 'x-speak-voice': 'edwin', 'x-speak-duration-ms': '1000',
     });
     expect(res.rawPayload.length).toBe(44 + 48_000);
-    expect(speak.mock.calls[0][0]).toMatchObject({ text: 'Hello', voice: 'edwin', modelTtl: 300 });
+    expect(speak.mock.calls[0][0]).toMatchObject({ text: 'Hello', voice: 'edwin', modelTtl: 300, options: { threads: 3, supertonicSteps: 7 } });
   });
 
   it('uses the configured voice, unless the request names one', async () => {

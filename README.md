@@ -129,8 +129,17 @@ Copy `.env.example` to `.env` and edit as needed, then run `docker compose up -d
 | `SPEAK_VOICE` | the model's own | Default voice: `edwin` for Phonon, `f1` for Supertonic |
 | `SPEAK_MODEL_TTL` | `300` | Seconds to keep an idle model in memory. `0` unloads it after each request, `-1` never does |
 | `SPEAK_MAX_CHARS` | `10000` | Longest text accepted |
+| `SPEAK_THREADS` | half of those available, from 2 to 4 | Processor threads to speak with. See [Speed and quality](#speed-and-quality) |
+| `SPEAK_SUPERTONIC_STEPS` | `5` | Supertonic's quality. More steps are slower, but can sound better |
 | `SPEAK_CACHE_DIR` | `~/.local-speak/models` | Where models are kept; without Docker only |
 | `SPEAK_MEMORY_LIMIT` | `2g` | Memory limit, with Docker |
+
+### Speed and quality
+
+The defaults suit a small computer. On a faster one, try:
+
+- **More threads:** set `SPEAK_THREADS` to the number of processor cores, not counting hyper-threads. Too many can be slower: on a processor with two cores, 4 threads were slower than 2.
+- **Better Supertonic:** set `SPEAK_SUPERTONIC_STEPS=8`, which its authors use. On that same processor, it took about 40% longer than 5 steps.
 
 ---
 

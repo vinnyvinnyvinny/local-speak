@@ -1,12 +1,12 @@
 // Runs the voice models in a child process (see speech-process.ts). Inference would otherwise hold
 // up the HTTP server, and ending the process is what frees a model's memory.
 import { ENGINES } from './engines/engines.js';
-import type { SpeechEngine } from './engines/types.js';
+import type { EngineOptions, SpeechEngine } from './engines/types.js';
 import { modelByName, modelDir, voiceById } from './models.js';
 import { toPcm16 } from './wav.js';
 
 export type WorkerRequest =
-  | { type: 'speak'; text: string; model: string; voice: string; language: string; cacheDir: string }
+  | { type: 'speak'; text: string; model: string; voice: string; language: string; cacheDir: string; options: EngineOptions }
   | { type: 'cancel' };
 
 export type WorkerReply =
@@ -27,7 +27,8 @@ async function speak(request: Extract<WorkerRequest, { type: 'speak' }>): Promis
   if (current?.model !== model.name) {
     await current?.engine.dispose(); // only one model stays in memory
     current = null;
-    current = { model: model.name, engine: await ENGINES[model.engine](model, modelDir(model, request.cacheDir)) };
+    const engine = await ENGINES[model.engine](model, modelDir(model, request.cacheDir), request.options);
+    current = { model: model.name, engine };
   }
   reply({ type: 'loaded' });
   for await (const { samples, cutOff } of current.engine.speak(request.text, voice, request.language)) {

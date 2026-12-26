@@ -155,6 +155,7 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
         voice: voice.id,
         language,
         cacheDir: config.cacheDir,
+        options: { threads: config.threads, supertonicSteps: config.supertonicSteps },
         modelTtl: config.modelTtl,
         signal,
         onLoaded: () => { status = 'speaking'; },
@@ -372,5 +373,5 @@ export async function startServer(): Promise<void> {
   const server = buildServer(config);
   stopOnSignal(server);
   await server.listen({ port: config.port, host: config.host });
-  console.log(`[speak] Listening on ${config.host}:${config.port}`);
+  console.log(`[speak] Listening on ${config.host}:${config.port}, speaking with ${config.threads} processor thread${config.threads === 1 ? '' : 's'}`);
 }

@@ -15,4 +15,11 @@ export interface SpeechEngine {
   dispose(): Promise<void>;
 }
 
-export type EngineLoader = (model: KnownModel, dir: string) => Promise<SpeechEngine>;
+/** Settings for the machine it runs on. */
+export interface EngineOptions {
+  /** Processor threads to use. */
+  threads: number;
+  supertonicSteps: number;
+}
+
+export type EngineLoader = (model: KnownModel, dir: string, options: EngineOptions) => Promise<SpeechEngine>;

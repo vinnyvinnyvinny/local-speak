@@ -9,8 +9,6 @@ import { spellOut, splitText } from '../text.js';
 import type { EngineLoader, SpeechEngine, SpeechPart } from './types.js';
 
 const SAMPLE_RATE = 24_000;
-// Two was faster than four on a processor with two cores and four threads.
-const SESSION_OPTIONS = { intraOpNumThreads: 2, interOpNumThreads: 1 };
 
 // The rest are the model's own settings, from its config files.
 const PASSAGE_TOKENS = 50;
@@ -133,12 +131,13 @@ class PhononEngine implements SpeechEngine {
   }
 }
 
-export const loadPhonon: EngineLoader = async (_model, dir) => {
+export const loadPhonon: EngineLoader = async (_model, dir, { threads }) => {
+  const sessionOptions = { intraOpNumThreads: threads, interOpNumThreads: 1 };
   const [tokenizer, model, decoder] = await Promise.all([
     PhononTokenizer.load(dir),
     // Not the 8-bit version (model_int8): it often falls silent partway and skips the rest.
-    ort.InferenceSession.create(join(dir, 'onnx', 'model_q4.onnx'), SESSION_OPTIONS),
-    ort.InferenceSession.create(join(dir, 'onnx', 'mimi_decoder_int8.onnx'), SESSION_OPTIONS),
+    ort.InferenceSession.create(join(dir, 'onnx', 'model_q4.onnx'), sessionOptions),
+    ort.InferenceSession.create(join(dir, 'onnx', 'mimi_decoder_int8.onnx'), sessionOptions),
   ]);
   return new PhononEngine(dir, tokenizer, model, decoder);
 };

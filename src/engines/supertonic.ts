@@ -8,11 +8,6 @@ import { writeNumbers } from '../numbers.js';
 import { splitText } from '../text.js';
 import type { EngineLoader, SpeechEngine, SpeechPart } from './types.js';
 
-// Two was faster than four on a processor with two cores and four threads.
-const SESSION_OPTIONS = { intraOpNumThreads: 2, interOpNumThreads: 1 };
-
-// More steps are slower. The example uses 8, which barely kept ahead of playback on a small machine.
-const STEPS = 5;
 const SPEED = 1.05;
 const PAUSE_SECONDS = 0.3;
 const PASSAGE_CHARACTERS = 150;
@@ -65,6 +60,8 @@ class SupertonicEngine implements SpeechEngine {
 
   constructor(
     private readonly dir: string,
+    /** More are slower, but can sound better. */
+    private readonly steps: number,
     settings: Settings,
     /** The model's number for each character, or -1 for those it doesn't know. */
     private readonly characterIds: number[],
@@ -118,14 +115,14 @@ class SupertonicEngine implements SpeechEngine {
 
     // Starts as noise, and each step brings it closer to speech.
     let latent = floats(randomNormal(this.latentSize * frames), [1, this.latentSize, frames]);
-    for (let step = 0; step < STEPS; step++) {
+    for (let step = 0; step < this.steps; step++) {
       const output = await this.estimator.run({
         noisy_latent: latent,
         text_emb: textEmbedding,
         style_ttl: style.ttl,
         text_mask: textMask,
         latent_mask: ones(frames),
-        total_step: floats(Float32Array.of(STEPS), [1]),
+        total_step: floats(Float32Array.of(this.steps), [1]),
         current_step: floats(Float32Array.of(step), [1]),
       });
       latent = output['denoised_latent'] as typeof latent;
@@ -135,10 +132,11 @@ class SupertonicEngine implements SpeechEngine {
   }
 }
 
-export const loadSupertonic: EngineLoader = async (_model, dir) => {
+export const loadSupertonic: EngineLoader = async (_model, dir, { threads, supertonicSteps }) => {
+  const sessionOptions = { intraOpNumThreads: threads, interOpNumThreads: 1 };
   const json = async <T>(name: string) => JSON.parse(await readFile(join(dir, 'onnx', name), 'utf-8')) as T;
-  const session = (name: string) => ort.InferenceSession.create(join(dir, 'onnx', name), SESSION_OPTIONS);
-  return new SupertonicEngine(dir, ...await Promise.all([
+  const session = (name: string) => ort.InferenceSession.create(join(dir, 'onnx', name), sessionOptions);
+  return new SupertonicEngine(dir, supertonicSteps, ...await Promise.all([
     json<Settings>('tts.json'),
     json<number[]>('unicode_indexer.json'),
     session('duration_predictor.onnx'),

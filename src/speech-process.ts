@@ -1,6 +1,7 @@
 import { fork, type ChildProcess } from 'child_process';
 import { extname } from 'path';
 import { fileURLToPath } from 'url';
+import type { EngineOptions } from './engines/types.js';
 import type { WorkerReply, WorkerRequest } from './speech-worker.js';
 
 // .ts when run from source, .js once built.
@@ -14,6 +15,8 @@ export interface SpeakRequest {
   voice: string;
   language: string;
   cacheDir: string;
+  /** Take effect when the model is next loaded. */
+  options: EngineOptions;
   /** Seconds to keep the model afterwards. 0 unloads it at once, -1 never does. */
   modelTtl: number;
   /** Stops the job after the passage being spoken. speak() then rejects. */

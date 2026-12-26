@@ -1,5 +1,5 @@
 import { cosmiconfig } from 'cosmiconfig';
-import { homedir } from 'os';
+import { availableParallelism, homedir } from 'os';
 import { join } from 'path';
 import { DEFAULT_MODEL, KNOWN_MODELS, modelByName, voiceById, type KnownModel } from './models.js';
 
@@ -12,6 +12,10 @@ export interface Config {
   /** Seconds to keep an idle model in memory. 0 unloads it after each request, -1 never does. */
   modelTtl: number;
   maxChars: number;
+  /** Processor threads for speaking. */
+  threads: number;
+  /** Supertonic's quality: more steps are slower, but can sound better. */
+  supertonicSteps: number;
   cacheDir: string;
   /** Extra host names the service may be reached by, or called from by a web page. */
   allowedHosts: string[];
@@ -19,6 +23,15 @@ export interface Config {
 
 // setTimeout() treats anything longer than this as no wait at all.
 const MAX_TTL_SECONDS = 2_147_483;
+
+/**
+ * Half the threads there are, from 2 to 4. Processors usually report two for each real core, and using
+ * both made speech slower. Asking about the cores themselves doesn't help, as Docker can hide them. Small
+ * models gain little from many threads, so going past 4 is left to SPEAK_THREADS.
+ */
+export function defaultThreads(available = availableParallelism()): number {
+  return Math.min(available, Math.max(2, Math.min(4, Math.floor(available / 2))));
+}
 
 function wholeNumber(name: string, value: unknown, min: number, max: number): number {
   const n = /^-?\d+$/.test(String(value).trim()) ? Number(value) : NaN;
@@ -63,6 +76,8 @@ export async function loadConfig(): Promise<Config> {
     voice: voice === null ? null : knownVoice(voice, model),
     modelTtl: wholeNumber('SPEAK_MODEL_TTL', env('SPEAK_MODEL_TTL') ?? file.modelTtl ?? 300, -1, MAX_TTL_SECONDS),
     maxChars: wholeNumber('SPEAK_MAX_CHARS', env('SPEAK_MAX_CHARS') ?? file.maxChars ?? 10_000, 1, 1_000_000),
+    threads: wholeNumber('SPEAK_THREADS', env('SPEAK_THREADS') ?? file.threads ?? defaultThreads(), 1, 256),
+    supertonicSteps: wholeNumber('SPEAK_SUPERTONIC_STEPS', env('SPEAK_SUPERTONIC_STEPS') ?? file.supertonicSteps ?? 5, 1, 100),
     cacheDir: env('SPEAK_CACHE_DIR') ?? file.cacheDir ?? join(homedir(), '.local-speak', 'models'),
     allowedHosts: env('ALLOWED_HOSTS')?.split(',').map(h => h.trim()).filter(Boolean) ?? file.allowedHosts ?? [],
   };

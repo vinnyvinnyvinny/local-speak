@@ -15,7 +15,7 @@ describe.skipIf(!isModelDownloaded(MODEL, cacheDir))('with the real model', () =
   it.each(['edwin', 'hugh'])('speaks every sentence as %s', async voice => {
     const { pcm, sampleRate } = await speech.speak({
       text: 'Meeting notes.\n\nDr. Smith agreed to the plan. We start on Monday',
-      model: MODEL.name, voice, language: 'en', cacheDir, modelTtl: -1,
+      model: MODEL.name, voice, language: 'en', cacheDir, options: { threads: 2, supertonicSteps: 5 }, modelTtl: -1,
     });
     const audio = Buffer.concat(pcm);
     const seconds = durationMs(audio.length, sampleRate) / 1000;
@@ -42,7 +42,7 @@ describe.skipIf(!isModelDownloaded(supertonic, cacheDir))('with the real Superto
     ['ja', '会議は木曜日です。署名した書類を持ってきてください。'],
   ])('speaks %s', async (language, text) => {
     const { pcm, sampleRate } = await speech.speak({
-      text, model: supertonic.name, voice: 'f1', language, cacheDir, modelTtl: -1,
+      text, model: supertonic.name, voice: 'f1', language, cacheDir, options: { threads: 2, supertonicSteps: 5 }, modelTtl: -1,
     });
     const seconds = durationMs(Buffer.concat(pcm).length, sampleRate) / 1000;
     expect(sampleRate).toBe(44_100);
