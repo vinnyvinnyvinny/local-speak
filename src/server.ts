@@ -1,0 +1,308 @@
+import { Mutex } from 'async-mutex';
+import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import { existsSync, readFileSync } from 'fs';
+import { refusalReason } from './access.js';
+import { loadConfig, type Config } from './config.js';
+import { deleteModel, downloadModel } from './download.js';
+import { FORMATS, FORMAT_NAMES, canEncode, encode, isFormat } from './formats.js';
+import { KNOWN_MODELS, isModelDownloaded, modelByName, modelDir, sizeMb, voiceById, type KnownModel, type Voice } from './models.js';
+import { SpeechProcess } from './speech-process.js';
+import { isSpeakable } from './text.js';
+import { durationMs } from './wav.js';
+
+const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8')) as { version: string };
+
+const SLOW_REQUEST_MS = 10_000;
+const SHUTDOWN_LIMIT_MS = 25_000;
+
+/** A problem with the request, reported to the caller as it is. */
+class RequestError extends Error {
+  constructor(readonly status: number, readonly code: string, message: string) {
+    super(message);
+  }
+}
+
+/** The client went away, so there is no one to answer. */
+class ClientGoneError extends Error {}
+
+// Logs must never include the text being spoken, so failed and slow requests are described only by
+// route, status and time.
+function logRequest(request: FastifyRequest, reply: FastifyReply): void {
+  if (reply.statusCode < 400 && reply.elapsedTime < SLOW_REQUEST_MS) return;
+  const route = request.routeOptions.url ?? '(unknown path)';
+  console.log(`[speak] ${request.method} ${route} ${reply.statusCode} in ${Math.round(reply.elapsedTime)}ms`);
+}
+
+function errorMessage(err: unknown): string {
+  if (!(err instanceof Error)) return String(err);
+  // Network errors often say only "terminated" or "fetch failed", with the reason in the cause.
+  return err.cause instanceof Error ? `${err.message} (${err.cause.message})` : err.message;
+}
+
+/** The voice used when a request names none. SPEAK_VOICE belongs to the default model. */
+function defaultVoice(model: KnownModel, config: Config): string {
+  return (model.name === config.model ? config.voice : null) ?? model.default_voice;
+}
+
+function describeVoice(voice: Voice, model: KnownModel, config: Config) {
+  const { file: _, ...details } = voice;
+  return { ...details, model: model.name, default: voice.id === defaultVoice(model, config) };
+}
+
+function modelForRequest(name: string): KnownModel {
+  const model = modelByName(name);
+  if (!model) {
+    throw new RequestError(400, 'unknown_model', `Unknown model: ${name}. Use GET /models to list available models.`);
+  }
+  return model;
+}
+
+function parseSpeakRequest(body: unknown, config: Config) {
+  const fields = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
+  const optionalText = (name: string): string | undefined => {
+    const value = fields[name];
+    if (value === undefined || value === null) return undefined;
+    if (typeof value !== 'string') throw new RequestError(400, 'invalid_parameter', `Field ${name} must be a string`);
+    return value;
+  };
+
+  const text = optionalText('text');
+  if (text === undefined) throw new RequestError(400, 'missing_text', 'Missing required field: text');
+  if (text.length > config.maxChars) {
+    throw new RequestError(400, 'text_too_long', `Text is too long: ${text.length} characters (max ${config.maxChars})`);
+  }
+  if (!isSpeakable(text)) throw new RequestError(400, 'nothing_to_say', 'Field text must contain at least one letter or number');
+
+  const model = modelForRequest(optionalText('model') ?? config.model);
+  const voiceId = optionalText('voice') ?? defaultVoice(model, config);
+  const voice = voiceById(model, voiceId);
+  if (!voice) {
+    throw new RequestError(400, 'unknown_voice',
+      `Unknown voice for ${model.name}: ${voiceId}. Use GET /voices to list available voices.`);
+  }
+
+  const language = optionalText('language') ?? voice.language;
+  if (!model.languages.includes(language)) {
+    throw new RequestError(400, 'unsupported_language',
+      `${model.name} does not speak this language: ${language}. Choose from: ${model.languages.join(', ')}`);
+  }
+  const format = optionalText('format') ?? 'wav';
+  if (!isFormat(format)) {
+    throw new RequestError(400, 'unsupported_format', `Unsupported format: ${format}. Choose from: ${FORMAT_NAMES.join(', ')}`);
+  }
+  if (fields['stream'] !== undefined && fields['stream'] !== false) {
+    throw new RequestError(400, 'streaming_not_supported', 'Streaming is not available yet. Leave out the stream field.');
+  }
+  return { text, model, voice, format };
+}
+
+export function buildServer(config: Config, speech = new SpeechProcess()): FastifyInstance {
+  const server = Fastify({
+    logger: false,
+    // Room for the longest text with every character escaped, such as \u00e9.
+    bodyLimit: Math.max(1024 * 1024, config.maxChars * 6 + 64 * 1024),
+  });
+
+  // One job at a time: a second one would only slow both down.
+  const speaking = new Mutex();
+  let waiting = 0;
+  let status: 'idle' | 'loading' | 'speaking' = 'idle';
+
+  // Downloads and deletions take turns, so that neither undoes the other's work halfway.
+  const changingFiles = new Mutex();
+  const downloading = new Set<string>();
+  const downloadErrors = new Map<string, string>();
+
+  function startDownload(model: KnownModel): void {
+    downloading.add(model.name);
+    downloadErrors.delete(model.name);
+    console.log(`[speak] Downloading ${model.name}`);
+    changingFiles.runExclusive(() => downloadModel(model, config.cacheDir))
+      .then(() => console.log(`[speak] Downloaded ${model.name}`))
+      .catch((err: unknown) => {
+        downloadErrors.set(model.name, errorMessage(err));
+        console.error(`[speak] Download failed for ${model.name}: ${errorMessage(err)}`);
+      })
+      .finally(() => downloading.delete(model.name));
+  }
+
+  function requestedModel(request: FastifyRequest): KnownModel {
+    const { name } = request.params as { name: string };
+    const model = modelByName(name);
+    if (!model) throw new RequestError(404, 'unknown_model', `Unknown model: ${name}`);
+    if (downloading.has(model.name)) {
+      throw new RequestError(409, 'download_in_progress', `${model.name} is still downloading`);
+    }
+    return model;
+  }
+
+  server.addHook('onRequest', async request => {
+    const reason = refusalReason(request.headers.host, request.headers.origin, config.allowedHosts);
+    if (reason) throw new RequestError(403, 'forbidden', reason);
+  });
+
+  server.addHook('onResponse', async (request, reply) => logRequest(request, reply));
+
+  server.setErrorHandler((err: FastifyError | RequestError, _request, reply) => {
+    if (err instanceof RequestError) return reply.status(err.status).send({ error: err.message, code: err.code });
+    // Fastify's own refusals, such as for a body that is not JSON.
+    if (err.statusCode && err.statusCode < 500) {
+      return reply.status(err.statusCode).send({ error: err.message, code: 'invalid_request' });
+    }
+    console.error(`[speak] ${errorMessage(err)}`);
+    return reply.status(500).send({ error: errorMessage(err), code: 'internal_error' });
+  });
+
+  server.setNotFoundHandler((_request, reply) =>
+    reply.status(404).send({ error: 'There is nothing at this address', code: 'not_found' }));
+
+  server.get('/health', async () => ({
+    status: 'ok',
+    version,
+    loaded_model: speech.loadedModel(),
+  }));
+
+  server.get('/status', async () => ({ status, queue_depth: waiting }));
+
+  server.get('/models', async () => ({
+    default: config.model,
+    models: KNOWN_MODELS.map(m => ({
+      name: m.name,
+      size_mb: sizeMb(m),
+      languages: m.languages,
+      voices: m.voices.length,
+      licence: m.licence,
+      source: `https://huggingface.co/${m.repo}`,
+      downloaded: isModelDownloaded(m, config.cacheDir),
+      downloading: downloading.has(m.name),
+      download_error: downloadErrors.get(m.name) ?? null,
+      loaded: m.name === speech.loadedModel(),
+    })),
+  }));
+
+  server.get('/voices', async request => {
+    // A parameter given twice arrives as a list; use the last, as if it replaced the others.
+    const name = [(request.query as Record<string, string | string[]>)['model'] ?? []].flat().at(-1);
+    const models = name ? [modelForRequest(name)] : KNOWN_MODELS;
+    return { voices: models.flatMap(m => m.voices.map(v => describeVoice(v, m, config))) };
+  });
+
+  // Pulling a model that is already there checks it, and replaces any damaged files.
+  server.post('/models/:name/pull', async (request, reply) => {
+    const model = requestedModel(request);
+    startDownload(model);
+    return reply.status(202).send({ status: 'downloading', model: model.name });
+  });
+
+  // This and unloading wait for the current job rather than pulling the model out from under it.
+  server.delete('/models/:name', async request => {
+    requestedModel(request); // refuse straight away if it can't be deleted
+    return speaking.runExclusive(async () => {
+      const model = requestedModel(request); // a download may have started while waiting
+      if (!existsSync(modelDir(model, config.cacheDir))) { // a partial download can be deleted too
+        throw new RequestError(404, 'model_not_downloaded', `Model ${model.name} is not downloaded`);
+      }
+      await changingFiles.runExclusive(async () => {
+        if (speech.loadedModel() === model.name) await speech.unload();
+        await deleteModel(model, config.cacheDir);
+      });
+      downloadErrors.delete(model.name);
+      return { status: 'deleted', model: model.name };
+    });
+  });
+
+  server.post('/models/unload', async () => speaking.runExclusive(async () => {
+    const model = speech.loadedModel();
+    await speech.unload();
+    return { status: model ? 'unloaded' : 'not_loaded', model };
+  }));
+
+  server.post('/speak', async (request, reply) => {
+    const { text, model, voice, format } = parseSpeakRequest(request.body, config);
+    // Checked first, as finding out after speaking would waste all that work.
+    if (!await canEncode(format)) {
+      throw new RequestError(503, 'ffmpeg_missing', `Making ${format} files needs ffmpeg, which is not installed. Install it, or use wav.`);
+    }
+
+    const gone = new AbortController();
+    reply.raw.once('close', () => {
+      if (!reply.raw.writableFinished) gone.abort(new ClientGoneError('The client went away'));
+    });
+
+    waiting++;
+    const release = await speaking.acquire();
+    waiting--;
+    try {
+      gone.signal.throwIfAborted();
+      if (!isModelDownloaded(model, config.cacheDir)) {
+        throw new RequestError(503, 'model_not_downloaded',
+          `Model ${model.name} is not downloaded. Run POST /models/${model.name}/pull first.`);
+      }
+      status = speech.loadedModel() === model.name ? 'speaking' : 'loading';
+      const spoken = await speech.speak({
+        text,
+        model: model.name,
+        voice: voice.id,
+        cacheDir: config.cacheDir,
+        modelTtl: config.modelTtl,
+        signal: gone.signal,
+        onLoaded: () => { status = 'speaking'; },
+      });
+      const audio = await encode(spoken, format, gone.signal);
+      return await reply
+        .type(FORMATS[format].contentType)
+        .header('X-Speak-Model', model.name)
+        .header('X-Speak-Voice', voice.id)
+        .header('X-Speak-Duration-Ms', durationMs(spoken.pcm.reduce((sum, part) => sum + part.length, 0), spoken.sampleRate))
+        .send(audio);
+    } catch (err) {
+      if (err instanceof ClientGoneError) return reply.hijack();
+      if (err instanceof RequestError) throw err;
+      console.error(`[speak] Speaking failed: ${errorMessage(err)}`);
+      throw new RequestError(500, 'speech_failed',
+        `Speaking failed. If this keeps happening, download the model again with POST /models/${model.name}/pull. Details: ${errorMessage(err)}`);
+    } finally {
+      status = 'idle';
+      release();
+    }
+  });
+
+  server.addHook('onClose', async () => speech.unload());
+
+  return server;
+}
+
+// Finishes requests already being handled, then exits. A second signal, or taking too long, exits
+// straight away.
+function stopOnSignal(server: FastifyInstance): void {
+  let stopping = false;
+  const stop = (signal: string) => {
+    if (stopping) process.exit(1);
+    stopping = true;
+    console.log(`[speak] ${signal} received, finishing active requests`);
+    setTimeout(() => {
+      console.error('[speak] Requests still running, stopping anyway');
+      process.exit(1);
+    }, SHUTDOWN_LIMIT_MS);
+    server.close().then(
+      () => {
+        console.log('[speak] Stopped');
+        process.exit(0);
+      },
+      (err: unknown) => {
+        console.error(`[speak] Stopping failed: ${errorMessage(err)}`);
+        process.exit(1);
+      },
+    );
+  };
+  process.on('SIGTERM', stop);
+  process.on('SIGINT', stop);
+}
+
+export async function startServer(): Promise<void> {
+  const config = await loadConfig();
+  const server = buildServer(config);
+  stopOnSignal(server);
+  await server.listen({ port: config.port, host: config.host });
+  console.log(`[speak] Listening on ${config.host}:${config.port}`);
+}

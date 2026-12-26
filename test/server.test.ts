@@ -1,0 +1,239 @@
+import { mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from 'fs';
+import type { AddressInfo } from 'net';
+import { tmpdir } from 'os';
+import { dirname, join } from 'path';
+import type { FastifyInstance } from 'fastify';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Config } from '../src/config.js';
+import { downloadModel } from '../src/download.js';
+import { DEFAULT_MODEL as MODEL, allFiles, isModelDownloaded, modelDir } from '../src/models.js';
+import { canEncode, encode } from '../src/formats.js';
+import { buildServer } from '../src/server.js';
+import type { SpeakRequest, Speech, SpeechProcess } from '../src/speech-process.js';
+
+vi.mock('../src/download.js', async original => ({
+  ...(await original<typeof import('../src/download.js')>()),
+  downloadModel: vi.fn(),
+}));
+
+vi.mock('../src/formats.js', async original => {
+  const real = await original<typeof import('../src/formats.js')>();
+  return { ...real, canEncode: vi.fn(async () => true), encode: vi.fn(real.encode) };
+});
+
+const SECRET = 'my-private-text';
+const PULL = `/models/${MODEL.name}/pull`;
+let config: Config;
+let server: FastifyInstance;
+let logged: string[];
+let loaded: string | null;
+const speak = vi.fn<(request: SpeakRequest) => Promise<Speech>>();
+
+/** Files of the right size, with nothing in them. */
+function installModel(): void {
+  for (const file of allFiles(MODEL)) {
+    const path = join(modelDir(MODEL, config.cacheDir), file.path);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, '');
+    truncateSync(path, file.bytes);
+  }
+}
+const say = (body: object | string) => server.inject({
+  method: 'POST', url: '/speak', payload: typeof body === 'string' ? body : JSON.stringify(body), headers: { 'content-type': 'application/json' },
+});
+
+beforeEach(() => {
+  logged = [];
+  for (const method of ['log', 'warn', 'error'] as const) {
+    vi.spyOn(console, method).mockImplementation((...args) => { logged.push(args.join(' ')); });
+  }
+  loaded = null;
+  speak.mockReset().mockImplementation(async ({ model }) => {
+    loaded = model;
+    return { pcm: [Buffer.alloc(48_000)], sampleRate: 24_000 };
+  });
+  vi.mocked(downloadModel).mockReset().mockImplementation(async () => installModel());
+  config = {
+    port: 0, host: '127.0.0.1', model: MODEL.name, voice: null, modelTtl: 300, maxChars: 100, allowedHosts: [],
+    cacheDir: mkdtempSync(join(tmpdir(), 'speak-server-')),
+  };
+  const speech = { speak, loadedModel: () => loaded, unload: async () => { loaded = null; } };
+  server = buildServer(config, speech as unknown as SpeechProcess);
+});
+afterEach(async () => {
+  await server.close();
+  rmSync(config.cacheDir, { recursive: true });
+  vi.restoreAllMocks();
+});
+
+describe('POST /speak', () => {
+  it('returns a WAV file, with the model, voice and duration in headers', async () => {
+    installModel();
+    const res = await say({ text: 'Hello' });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers).toMatchObject({
+      'content-type': 'audio/wav', 'x-speak-model': 'phonon-31m', 'x-speak-voice': 'edwin', 'x-speak-duration-ms': '1000',
+    });
+    expect(res.rawPayload.length).toBe(44 + 48_000);
+    expect(speak.mock.calls[0][0]).toMatchObject({ text: 'Hello', voice: 'edwin', modelTtl: 300 });
+  });
+
+  it('uses the configured voice, unless the request names one', async () => {
+    installModel();
+    config.voice = 'hugh';
+    expect((await say({ text: 'Hello' })).headers['x-speak-voice']).toBe('hugh');
+    expect((await say({ text: 'Hello', voice: 'Easton', language: 'en', format: 'wav', stream: false })).headers['x-speak-voice']).toBe('easton');
+  });
+
+  it.each<[string, object | string, string]>([
+    ['no text', {}, 'missing_text'],
+    ['a list', '[]', 'missing_text'],
+    ['text that is not a string', { text: 5 }, 'invalid_parameter'],
+    ['nothing to say', { text: ' ... ' }, 'nothing_to_say'],
+    ['too much text', { text: 'x'.repeat(101) }, 'text_too_long'],
+    ['an unknown model', { text: 'a', model: 'b' }, 'unknown_model'],
+    ['an unknown voice', { text: 'a', voice: 'b' }, 'unknown_voice'],
+    ['a language the model does not speak', { text: 'a', language: 'fr' }, 'unsupported_language'],
+    ['another format', { text: 'a', format: 'flac' }, 'unsupported_format'],
+    ['streaming', { text: 'a', stream: true }, 'streaming_not_supported'],
+    ['a body that is not JSON', '{', 'invalid_request'],
+  ])('refuses %s', async (_name, body, code) => {
+    const res = await say(body);
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: expect.any(String), code });
+  });
+
+  it.each([['mp3', 'audio/mpeg'], ['opus', 'audio/ogg']])('returns %s as %s', async (format, type) => {
+    installModel();
+    vi.mocked(encode).mockResolvedValueOnce(Buffer.from('encoded'));
+    const res = await say({ text: 'Hello', format });
+    expect(res.headers).toMatchObject({ 'content-type': type, 'x-speak-duration-ms': '1000' });
+    expect(res.body).toBe('encoded');
+    expect(vi.mocked(encode).mock.lastCall![1]).toBe(format);
+  });
+
+  it('says ffmpeg is missing before doing any work', async () => {
+    installModel();
+    vi.mocked(canEncode).mockResolvedValueOnce(false);
+    const res = await say({ text: 'Hello', format: 'mp3' });
+    expect([res.statusCode, res.json().code]).toEqual([503, 'ffmpeg_missing']);
+    expect(speak).not.toHaveBeenCalled();
+  });
+
+  it('says how to get a missing model', async () => {
+    const res = await say({ text: 'Hello' });
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toMatchObject({ code: 'model_not_downloaded', error: expect.stringContaining(PULL) });
+  });
+
+  it('speaks one request at a time, and counts those waiting', async () => {
+    installModel();
+    const finish: (() => void)[] = [];
+    speak.mockImplementation(() => new Promise(resolve => {
+      finish.push(() => resolve({ pcm: [], sampleRate: 24_000 }));
+    }));
+    const both = Promise.all([say({ text: 'One' }), say({ text: 'Two' })]);
+    await vi.waitFor(async () => expect((await server.inject('/status')).json()).toEqual({ status: 'loading', queue_depth: 1 }));
+    expect(speak).toHaveBeenCalledOnce();
+    finish[0]();
+    await vi.waitFor(() => expect(finish).toHaveLength(2));
+    finish[1]();
+    expect((await both).map(r => r.statusCode)).toEqual([200, 200]);
+    expect((await server.inject('/status')).json()).toEqual({ status: 'idle', queue_depth: 0 });
+  });
+
+  it('stops the job when the client goes away', async () => {
+    installModel();
+    let signal: AbortSignal | undefined;
+    speak.mockImplementationOnce(request => new Promise((_resolve, reject) => {
+      signal = request.signal;
+      signal!.addEventListener('abort', () => reject(signal!.reason));
+    }));
+    await server.listen({ port: 0, host: '127.0.0.1' });
+    const client = new AbortController();
+    const request = fetch(`http://127.0.0.1:${(server.server.address() as AddressInfo).port}/speak`, {
+      method: 'POST', body: '{"text":"Hello"}', headers: { 'content-type': 'application/json' }, signal: client.signal,
+    });
+    await vi.waitFor(() => expect(signal).toBeDefined());
+    client.abort();
+    await expect(request).rejects.toThrow();
+    await vi.waitFor(() => expect(signal!.aborted).toBe(true));
+    expect((await say({ text: 'Next' })).statusCode).toBe(200);
+  });
+});
+
+describe('models', () => {
+  const state = async () => (await server.inject('/models')).json().models[0];
+
+  it('downloads in the background, reporting progress and failure', async () => {
+    let fail!: (err: Error) => void;
+    vi.mocked(downloadModel).mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+    expect((await server.inject({ method: 'POST', url: PULL })).statusCode).toBe(202);
+    expect(await state()).toMatchObject({ downloading: true, downloaded: false });
+    const again = await server.inject({ method: 'POST', url: PULL });
+    expect([again.statusCode, again.json().code]).toEqual([409, 'download_in_progress']);
+    fail(new Error('fetch failed', { cause: new Error('no network') }));
+    await vi.waitFor(async () => expect(await state()).toMatchObject({ downloading: false, download_error: 'fetch failed (no network)' }));
+    await server.inject({ method: 'POST', url: PULL });
+    await vi.waitFor(async () => expect(await state()).toMatchObject({ downloading: false, downloaded: true, download_error: null }));
+  });
+
+  it('deletes and unloads', async () => {
+    installModel();
+    await say({ text: 'Hello' });
+    expect(await state()).toMatchObject({ loaded: true, size_mb: 65, voices: 42, licence: 'Apache-2.0' });
+    expect((await server.inject({ method: 'POST', url: '/models/unload' })).json()).toEqual({ status: 'unloaded', model: MODEL.name });
+    expect((await server.inject({ method: 'POST', url: '/models/unload' })).json()).toEqual({ status: 'not_loaded', model: null });
+    const remove = () => server.inject({ method: 'DELETE', url: `/models/${MODEL.name}` });
+    expect((await remove()).json()).toEqual({ status: 'deleted', model: MODEL.name });
+    expect(isModelDownloaded(MODEL, config.cacheDir)).toBe(false);
+    expect((await remove()).json().code).toBe('model_not_downloaded');
+  });
+
+  it('knows only its own models and addresses', async () => {
+    expect((await server.inject({ method: 'POST', url: '/models/nope/pull' })).json().code).toBe('unknown_model');
+    expect((await server.inject('/nope')).json().code).toBe('not_found');
+  });
+});
+
+describe('GET /voices', () => {
+  const voices = async (query = '') => (await server.inject(`/voices${query}`)).json().voices;
+
+  it('describes every voice, marking the default', async () => {
+    const all = await voices();
+    expect(all).toHaveLength(42);
+    expect(all.find((v: { id: string }) => v.id === 'hugh')).toEqual({
+      id: 'hugh', name: 'Hugh', model: 'phonon-31m', language: 'en', locale: 'en-GB', gender: 'male', description: expect.any(String), default: false,
+    });
+    const defaults = async () => (await voices()).filter((v: { default: boolean }) => v.default).map((v: { id: string }) => v.id);
+    expect(await defaults()).toEqual(['edwin']);
+    config.voice = 'hugh';
+    expect(await defaults()).toEqual(['hugh']);
+  });
+
+  it('can be limited to one model', async () => {
+    expect(await voices('?model=phonon-31m')).toHaveLength(42);
+    const res = await server.inject('/voices?model=nope');
+    expect([res.statusCode, res.json().code]).toEqual([400, 'unknown_model']);
+  });
+});
+
+it('refuses other web sites before the route runs', async () => {
+  const res = await server.inject({ method: 'POST', url: PULL, headers: { origin: 'https://evil.example' } });
+  expect([res.statusCode, res.json().code]).toEqual([403, 'forbidden']);
+  expect(downloadModel).not.toHaveBeenCalled();
+});
+
+it('never logs the text, even when something fails', async () => {
+  installModel();
+  await say({ text: SECRET });
+  expect(logged).toEqual([]);
+  speak.mockRejectedValueOnce(new Error('engine broke'));
+  expect((await say({ text: SECRET })).json().code).toBe('speech_failed');
+  await say({ text: SECRET, voice: SECRET });
+  await say(`{"text": ${SECRET}`);
+  await server.inject(`/${SECRET}?q=${SECRET}`);
+  expect(logged[0]).toBe('[speak] Speaking failed: engine broke');
+  expect(logged).toHaveLength(5);
+  expect(logged.join('\n')).not.toContain(SECRET);
+});

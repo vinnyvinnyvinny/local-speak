@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+*.log
+.DS_Store
+
+# Audio made while trying the service
+/*.wav
+/*.mp3
+/*.opus

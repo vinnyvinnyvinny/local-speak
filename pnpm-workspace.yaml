@@ -1,0 +1,4 @@
+# Neither install script is needed: onnxruntime-node's downloads GPU files, and esbuild's only saves startup time.
+allowBuilds:
+  esbuild: false
+  onnxruntime-node: false
