@@ -8,19 +8,19 @@ export const OPENAI_PCM_RATE = 24_000;
 
 // Many apps offer only OpenAI's own voice names. These are stand-ins, not imitations.
 export const OPENAI_VOICES: Record<string, Partial<Record<KnownModel['engine'], string>>> = {
-  alloy: { phonon: 'harper', supertonic: 'f1' },
-  ash: { phonon: 'preston', supertonic: 'm1' },
-  ballad: { phonon: 'toby', supertonic: 'm2' },
-  cedar: { phonon: 'edwin', supertonic: 'm3' },
-  coral: { phonon: 'juniper', supertonic: 'f2' },
-  echo: { phonon: 'miles', supertonic: 'm4' },
-  fable: { phonon: 'alfie', supertonic: 'm5' },
-  marin: { phonon: 'maeve', supertonic: 'f3' },
-  nova: { phonon: 'zoey', supertonic: 'f4' },
-  onyx: { phonon: 'russell', supertonic: 'm1' },
-  sage: { phonon: 'hadley', supertonic: 'f5' },
-  shimmer: { phonon: 'delia', supertonic: 'f1' },
-  verse: { phonon: 'trevor', supertonic: 'm2' },
+  alloy: { phonon: 'harper', supertonic: 'f1', zonos: 'savannah' },
+  ash: { phonon: 'preston', supertonic: 'm1', zonos: 'wyatt' },
+  ballad: { phonon: 'toby', supertonic: 'm2', zonos: 'rupert' },
+  cedar: { phonon: 'edwin', supertonic: 'm3', zonos: 'rupert' },
+  coral: { phonon: 'juniper', supertonic: 'f2', zonos: 'imogen' },
+  echo: { phonon: 'miles', supertonic: 'm4', zonos: 'jett' },
+  fable: { phonon: 'alfie', supertonic: 'm5', zonos: 'cillian' },
+  marin: { phonon: 'maeve', supertonic: 'f3', zonos: 'imogen' },
+  nova: { phonon: 'zoey', supertonic: 'f4', zonos: 'savannah' },
+  onyx: { phonon: 'russell', supertonic: 'm1', zonos: 'thaddeus' },
+  sage: { phonon: 'hadley', supertonic: 'f5', zonos: 'imogen' },
+  shimmer: { phonon: 'delia', supertonic: 'f1', zonos: 'willow' },
+  verse: { phonon: 'trevor', supertonic: 'm2', zonos: 'wyatt' },
 };
 
 /** Turns the body of an OpenAI speech request into one for /speak. */
@@ -40,8 +40,10 @@ export function fromOpenAi(body: unknown, defaultModel: string): Record<string, 
 
   const given = fields['voice'];
   const voice = typeof given === 'object' && given !== null ? (given as { id?: unknown }).id : given;
+  // Stand-ins speak English best. In another language, a voice picked for it is better.
+  const pickForLanguage = model.language_voices && typeof language === 'string' && !/^en\b/i.test(language);
   const standIn = typeof voice === 'string' && !voiceById(model, voice) && Object.hasOwn(OPENAI_VOICES, voice.toLowerCase())
-    ? OPENAI_VOICES[voice.toLowerCase()][model.engine] : undefined;
+    ? (pickForLanguage ? null : OPENAI_VOICES[voice.toLowerCase()][model.engine]) : undefined;
 
   if (speed !== undefined && speed !== null && speed !== 1) {
     throw new RequestError(400, 'unsupported_speed', 'The speed cannot be changed. Leave out speed, or set it to 1.');
@@ -53,7 +55,7 @@ export function fromOpenAi(body: unknown, defaultModel: string): Record<string, 
   return {
     text: input,
     model: name,
-    voice: standIn ?? voice,
+    voice: standIn === undefined ? voice : standIn,
     language,
     format,
     stream: typeof format === 'string' && isFormat(format) && STREAMING_FORMATS.includes(format),

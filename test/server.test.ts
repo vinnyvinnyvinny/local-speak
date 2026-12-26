@@ -55,7 +55,7 @@ beforeEach(() => {
   });
   vi.mocked(downloadModel).mockReset().mockImplementation(async () => installModel());
   config = {
-    port: 0, host: '127.0.0.1', model: MODEL.name, voice: null, modelTtl: 300, maxChars: 100, threads: 3, supertonicSteps: 7, cloning: true, allowedHosts: [],
+    port: 0, host: '127.0.0.1', model: MODEL.name, voice: null, modelTtl: 300, maxChars: 100, threads: 3, supertonicSteps: 7, zonosProgram: null, zonosGpu: false, cloning: true, allowedHosts: [],
     cacheDir: mkdtempSync(join(tmpdir(), 'speak-server-')),
     voicesDir: mkdtempSync(join(tmpdir(), 'speak-server-voices-')),
   };
@@ -78,7 +78,7 @@ describe('POST /speak', () => {
       'content-type': 'audio/wav', 'x-speak-model': 'phonon-31m', 'x-speak-voice': 'edwin', 'x-speak-duration-ms': '1000',
     });
     expect(res.rawPayload.length).toBe(44 + 48_000);
-    expect(speak.mock.calls[0][0]).toMatchObject({ text: 'Hello', voice: 'edwin', modelTtl: 300, options: { threads: 3, supertonicSteps: 7 } });
+    expect(speak.mock.calls[0][0]).toMatchObject({ text: 'Hello', voice: 'edwin', modelTtl: 300, options: { threads: 3, supertonicSteps: 7, zonosProgram: null, zonosGpu: false } });
   });
 
   it('uses the configured voice, unless the request names one', async () => {
@@ -293,6 +293,20 @@ describe('models', () => {
     expect((await remove()).json().code).toBe('model_not_downloaded');
   });
 
+  it('will not download a model with no program for this kind of computer', async () => {
+    const zonos = modelByName('zonos3-mini')!;
+    const programs = zonos.programs;
+    zonos.programs = {};
+    try {
+      const pull = () => server.inject({ method: 'POST', url: '/models/zonos3-mini/pull' });
+      expect([(await pull()).statusCode, (await pull()).json().code]).toEqual([501, 'not_available_here']);
+      config.zonosProgram = '/my/program';
+      expect((await pull()).statusCode).toBe(202);
+    } finally {
+      zonos.programs = programs;
+    }
+  });
+
   it('knows only its own models and addresses', async () => {
     expect((await server.inject({ method: 'POST', url: '/models/nope/pull' })).json().code).toBe('unknown_model');
     expect((await server.inject('/nope')).json().code).toBe('not_found');
@@ -354,6 +368,15 @@ describe('added voices', () => {
     expect(await added()).toEqual([]);
   });
 
+  it('are not needed by a model that also has its own', async () => {
+    config.cloning = false;
+    const zonos = modelByName('zonos3-mini')!;
+    installModel(zonos);
+    expect((await say({ text: 'Hello', model: zonos.name })).headers['x-speak-voice']).toBe('savannah');
+    expect((await say({ text: '你好', model: zonos.name, language: 'zh' })).headers['x-speak-voice']).toBe('meilin');
+    expect((await say({ text: 'Hello', model: zonos.name, voice: 'anna' })).json().code).toBe('unknown_voice');
+  });
+
   it('are needed by a model that has none of its own', async () => {
     const res = await say({ text: 'Hello', model: pocket.name });
     expect([res.statusCode, res.json().code]).toEqual([400, 'voice_required']);
@@ -378,14 +401,14 @@ describe('GET /voices', () => {
 
   it('describes every voice, marking the default', async () => {
     const all = await voices();
-    expect(all).toHaveLength(52);
+    expect(all).toHaveLength(79);
     expect(all.find((v: { id: string }) => v.id === 'hugh')).toEqual({
-      id: 'hugh', name: 'Hugh', model: 'phonon-31m', languages: ['en'], locale: 'en-GB', gender: 'male', description: expect.any(String), default: false, added: false,
+      id: 'hugh', name: 'Hugh', model: 'phonon-31m', languages: ['en'], locale: 'en-GB', gender: 'male', description: expect.any(String), default: false, default_for: [], added: false,
     });
     const defaults = async () => (await voices()).filter((v: { default: boolean }) => v.default).map((v: { id: string }) => v.id);
-    expect(await defaults()).toEqual(['edwin', 'f1']);
+    expect(await defaults()).toEqual(['edwin', 'f1', 'savannah']);
     config.voice = 'hugh';
-    expect(await defaults()).toEqual(['hugh', 'f1']);
+    expect(await defaults()).toEqual(['hugh', 'f1', 'savannah']);
   });
 
   it('can be limited to one model', async () => {

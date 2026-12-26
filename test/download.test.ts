@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
 import { createServer, type RequestListener, type Server } from 'http';
 import type { AddressInfo } from 'net';
 import { tmpdir } from 'os';
@@ -45,6 +45,21 @@ it('downloads the pinned version of every file', async () => {
   await downloadModel(model, cache, { host, retryMs: 1 });
   expect(isModelDownloaded(model, cache)).toBe(true);
   expect(readFileSync(pathOf('onnx/b.onnx'), 'utf-8')).toBe('second file');
+});
+
+it('fetches a program from its own address, and makes it runnable', async () => {
+  const [file] = model.files;
+  const program = { ...file, path: 'my program', url: `${host}/org/fake/resolve/abc123/a.json`, executable: true };
+  await downloadModel({ ...model, files: [program] }, cache, { host });
+  expect(statSync(pathOf('my program')).mode & 0o111).toBe(0o111);
+});
+
+it('escapes awkward names, and looks in the model\'s own folder', async () => {
+  CONTENT['part/a b.json'] = CONTENT['a.json'];
+  answer = (req, res) => res.end(contentFor(decodeURIComponent(req.url!)));
+  await downloadModel({ ...model, folder: 'part', files: [{ ...model.files[0], path: 'a b.json' }] }, cache, { host });
+  expect(requested).toEqual(['/org/fake/resolve/abc123/part/a%20b.json']);
+  delete CONTENT['part/a b.json'];
 });
 
 it('fetches only missing and damaged files', async () => {

@@ -20,8 +20,15 @@ it('takes this service\'s own models, voices and languages too', () => {
   expect(from({ input: 'Hello', model: 'gpt-4o-mini-tts', voice: 'hugh' })).toMatchObject({ model: 'phonon-31m', voice: 'hugh' });
 });
 
+it('leaves the voice to the language when stand-ins would have the wrong accent', () => {
+  const ask = { input: 'Hi', model: 'zonos3-mini', voice: 'alloy' };
+  expect(from(ask).voice).toBe('savannah');
+  expect(from({ ...ask, language: 'fr' }).voice).toBeNull();
+  expect(from({ ...ask, language: 'fr', model: 'supertonic-3' }).voice).toBe('f1');
+});
+
 it('has a real voice for each of OpenAI\'s, in every model', () => {
-  for (const model of KNOWN_MODELS.filter(m => !m.clones)) {
+  for (const model of KNOWN_MODELS.filter(m => m.voices.length)) {
     for (const voice of NAMES) {
       expect(voiceById(model, from({ input: 'Hello', model: model.name, voice }).voice as string), `${model.name} ${voice}`).toBeDefined();
     }
@@ -36,4 +43,13 @@ it.each([
   [{ input: 'a', stream_format: 'sse' }, 400, 'unsupported_format'],
 ])('refuses %j', (body, status, code) => {
   expect(() => from(body)).toThrow(expect.objectContaining({ status, code }));
+});
+
+it('names only voices and languages that exist as language defaults', () => {
+  for (const model of KNOWN_MODELS) {
+    for (const [language, voice] of Object.entries(model.language_voices ?? {})) {
+      expect(model.languages).toContain(language);
+      expect(voiceById(model, voice), voice).toBeDefined();
+    }
+  }
 });

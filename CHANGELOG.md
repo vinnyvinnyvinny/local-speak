@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0
+
+- **ZONOS3-Mini**, a larger model for faster computers, with up to 43 languages, 27 voices, and voices you copy. It picks a voice to suit each language. Some languages work less well, or couldn't be tested: see the README. It runs in a program of its own, which is downloaded with it. `SPEAK_ZONOS_PROGRAM` and `SPEAK_ZONOS_GPU` let you use your own build and a graphics card.
+- Each model now says what it needs from the computer, in the page and in `GET /models`.
+- With Docker, the default memory limit is now 4 GB instead of 3 GB. Download the new `docker-compose.yml` when you update. It also clears up after the program ZONOS3-Mini runs in.
+
 ## 1.2.0
 
 - **Voice copying.** Ten new `pocket-tts` models speak English, French, German, Italian, Portuguese and Spanish in a voice copied from a short recording. It is off until you set `SPEAK_CLONING=true`, and needs the owner's consent for every voice.

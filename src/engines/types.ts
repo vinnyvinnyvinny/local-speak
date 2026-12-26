@@ -20,6 +20,10 @@ export interface EngineOptions {
   /** Processor threads to use. */
   threads: number;
   supertonicSteps: number;
+  /** The ZONOS3-Mini program to run instead of the downloaded one. */
+  zonosProgram: string | null;
+  /** Whether that program should use a graphics card. */
+  zonosGpu: boolean;
 }
 
 export type EngineLoader = (model: KnownModel, dir: string, options: EngineOptions) => Promise<SpeechEngine>;

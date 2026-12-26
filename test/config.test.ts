@@ -4,7 +4,7 @@ import { join } from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultThreads, loadConfig } from '../src/config.js';
 
-const NAMES = ['PORT', 'HOST', 'ALLOWED_HOSTS', 'SPEAK_MODEL', 'SPEAK_VOICE', 'SPEAK_MODEL_TTL', 'SPEAK_MAX_CHARS', 'SPEAK_CACHE_DIR', 'SPEAK_THREADS', 'SPEAK_SUPERTONIC_STEPS', 'SPEAK_CLONING', 'SPEAK_VOICES_DIR'];
+const NAMES = ['PORT', 'HOST', 'ALLOWED_HOSTS', 'SPEAK_MODEL', 'SPEAK_VOICE', 'SPEAK_MODEL_TTL', 'SPEAK_MAX_CHARS', 'SPEAK_CACHE_DIR', 'SPEAK_THREADS', 'SPEAK_SUPERTONIC_STEPS', 'SPEAK_CLONING', 'SPEAK_VOICES_DIR', 'SPEAK_ZONOS_PROGRAM', 'SPEAK_ZONOS_GPU'];
 let dir: string;
 
 beforeEach(() => {

@@ -72,6 +72,15 @@ pocket-tts, by Kyutai, converted to ONNX by KevinAHM
   https://huggingface.co/kyutai/pocket-tts
   https://huggingface.co/KevinAHM/pocket-tts-onnx
 
+zonos3-mini, by Zyphra
+  Apache License 2.0
+  https://huggingface.co/Zyphra/ZONOS3-Mini
+  It runs in Zyphra's own program, zonos3-server, which is downloaded with it.
+  MIT License. Copyright (c) 2026 Zyphra, Inc. We build it from
+  https://github.com/Zyphra/ZONOS3-Mini with the small change in
+  patches/zonos-threads.patch. The licences of everything in it are in
+  zonos3-server-licences.txt, beside the program where it is published.
+
 The Docker image
 ----------------
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts an image, downloads three real models, copies a voice, and has local-transcribe check that what they say
+# Starts an image, downloads four real models, copies a voice, and has local-transcribe check that what they say
 # can be understood. A model can run without errors and still speak nonsense.
 # Usage: scripts/smoke-test.sh IMAGE
 set -euo pipefail
@@ -15,7 +15,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-docker run -d --name "$name" --memory 3g --memory-swap 3g -e SPEAK_CLONING=true -p 127.0.0.1::9879 "$1" >/dev/null
+docker run -d --init --name "$name" --memory 4g --memory-swap 4g -e SPEAK_CLONING=true -p 127.0.0.1::9879 "$1" >/dev/null
 docker run -d --name "$listener" --memory 4g -e MODEL_TTL=300 -p 127.0.0.1::8080 \
   ghcr.io/vinnyvinnyvinny/local-transcribe:2.1.0 >/dev/null
 url="http://$(docker port "$name" 9879/tcp)"
@@ -36,6 +36,7 @@ curl -fsS "$url/" | grep '<title>Local Speech Service</title>' >/dev/null
 docker exec "$name" speak pull phonon-31m
 docker exec "$name" speak pull supertonic-3
 docker exec "$name" speak pull pocket-tts-en
+docker exec "$name" speak pull zonos3-mini
 
 # check FORMAT REQUEST WORDS: speaks, listens, and looks for the words.
 check() {
@@ -53,6 +54,8 @@ check mp3 '{"text": "Die Besprechung wurde auf Donnerstag verschoben.", "model":
 check wav '{"text": "I took the early train into the city today, and the light over the river was wonderful. When I reached the office, everyone was talking about the new project.", "voice": "hugh"}' 'early train.*river.*project'
 curl -fsS "$url/voices" -F name=Copy -F consent=permission -F "recording=@$work/speech.wav" | jq -e '.id == "copy"' >/dev/null
 check mp3 '{"text": "The meeting moved to Thursday. Please bring the signed forms.", "model": "pocket-tts-en", "voice": "copy", "format": "mp3", "stream": true}' 'meeting.*thursday.*forms'
+check wav '{"text": "Das Treffen ist am Donnerstag um drei Uhr.", "model": "zonos3-mini", "language": "de"}' 'treffen.*donnerstag'
+check mp3 '{"text": "The meeting moved to Thursday. Please bring the signed forms.", "model": "zonos3-mini", "voice": "copy", "format": "mp3"}' 'meeting.*thursday.*forms'
 docker exec "$name" speak remove-voice copy
 test -z "$(docker exec "$name" ls /data/voices)"
 

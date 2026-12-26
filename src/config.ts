@@ -17,6 +17,9 @@ export interface Config {
   /** Supertonic's quality: more steps are slower, but can sound better. */
   supertonicSteps: number;
   cacheDir: string;
+  /** A ZONOS3-Mini program to run instead of the one that comes with the model. */
+  zonosProgram: string | null;
+  zonosGpu: boolean;
   /** Whether people may add voices and speak with them. */
   cloning: boolean;
   voicesDir: string;
@@ -89,6 +92,8 @@ export async function loadConfig(): Promise<Config> {
     threads: wholeNumber('SPEAK_THREADS', env('SPEAK_THREADS') ?? file.threads ?? defaultThreads(), 1, 256),
     supertonicSteps: wholeNumber('SPEAK_SUPERTONIC_STEPS', env('SPEAK_SUPERTONIC_STEPS') ?? file.supertonicSteps ?? 5, 1, 100),
     cacheDir: env('SPEAK_CACHE_DIR') ?? file.cacheDir ?? join(homedir(), '.local-speak', 'models'),
+    zonosProgram: env('SPEAK_ZONOS_PROGRAM') ?? file.zonosProgram ?? null,
+    zonosGpu: trueOrFalse('SPEAK_ZONOS_GPU', env('SPEAK_ZONOS_GPU') ?? file.zonosGpu ?? false),
     cloning: trueOrFalse('SPEAK_CLONING', env('SPEAK_CLONING') ?? file.cloning ?? false),
     voicesDir: env('SPEAK_VOICES_DIR') ?? file.voicesDir ?? join(homedir(), '.local-speak', 'voices'),
     allowedHosts: env('ALLOWED_HOSTS')?.split(',').map(h => h.trim()).filter(Boolean) ?? file.allowedHosts ?? [],

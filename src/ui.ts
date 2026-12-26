@@ -106,9 +106,9 @@ audio { width: 100%; display: block; margin-bottom: 10px; }
   </section>
   <section>
     <h2>Your voices</h2>
-    <p id="cloningOff" class="muted" hidden>The pocket-tts models can speak in a voice copied from a recording. That is turned off. To turn it on, set <code>SPEAK_CLONING=true</code> and restart the service.</p>
+    <p id="cloningOff" class="muted" hidden>The pocket-tts and zonos3-mini models can speak in a voice copied from a recording. That is turned off. To turn it on, set <code>SPEAK_CLONING=true</code> and restart the service.</p>
     <div id="cloningOn" hidden>
-      <p class="muted">Copy a voice from a recording, then choose a pocket-tts model above to speak with it. The recording stays on the computer running this service.</p>
+      <p class="muted">Copy a voice from a recording, then choose a pocket-tts model or zonos3-mini above to speak with it. The recording stays on the computer running this service.</p>
       <div id="addedVoices"></div>
       <form id="addVoice">
         <div class="row">
@@ -168,18 +168,19 @@ function currentModel() {
 function showModels() {
   $('models').className = '';
   $('models').replaceChildren(...models.map(m => {
-    const state = m.downloading ? 'Downloading…' : m.downloaded ? 'Downloaded' : 'Not downloaded';
+    const state = !m.available ? 'Not available for this kind of computer' : m.downloading ? 'Downloading…' : m.downloaded ? 'Downloaded' : 'Not downloaded';
     const details = element('div', { className: 'muted' }, [
-      m.size_mb + ' MB · ' + (m.clones ? 'copies voices' : m.voices + ' voices') + ' · ' + (m.languages.length > 1 ? m.languages.length + ' languages' : languageNames.of(m.languages[0])) + ' · ',
+      m.size_mb + ' MB · ' + [m.voices ? m.voices + ' voices' : '', m.clones ? 'copies voices' : ''].filter(Boolean).join(', ') + ' · ' + (m.languages.length > 1 ? m.languages.length + ' languages' : languageNames.of(m.languages[0])) + ' · ',
       element('a', { href: m.licence_url, target: '_blank', rel: 'noopener', textContent: m.licence + ' licence' }), ' · by ' + m.credit + ' · ',
       element('a', { href: m.source, target: '_blank', rel: 'noopener', textContent: 'source' }), ' · ' + state,
     ]);
     const info = element('div', {}, [element('strong', { textContent: m.name }), details]);
+    info.append(element('div', { className: 'muted', textContent: m.needs }));
     if (m.restrictions) info.append(element('div', { className: 'muted' }, [
       m.restrictions + ' ', element('a', { href: m.terms_url, target: '_blank', rel: 'noopener', textContent: 'Full terms' }),
     ]));
     if (m.download_error) info.append(element('div', { className: 'error', textContent: 'Download failed: ' + m.download_error }));
-    const canDownload = !m.downloading && (!m.downloaded || m.download_error);
+    const canDownload = m.available && !m.downloading && (!m.downloaded || m.download_error);
     return element('div', { className: 'model' }, canDownload || m.downloading
       ? [info, element('button', { textContent: m.download_error ? 'Try again' : 'Download', disabled: m.downloading, onclick: () => pull(m.name) })]
       : [info]);
@@ -201,7 +202,7 @@ async function refresh() {
   try {
     const answer = await (await api('/models')).json();
     // Models that copy voices are no use while that is turned off.
-    models = answer.models.filter(m => answer.cloning || !m.clones || m.name === answer.default);
+    models = answer.models.filter(m => answer.cloning || m.voices || m.name === answer.default);
     maxChars = answer.max_chars;
     showCloning(answer);
     // Redrawing only on a change keeps keyboard focus where it is.
@@ -243,15 +244,22 @@ function showChoices() {
   const own = voices.filter(v => v.model === model.name);
   const groups = new Map();
   for (const v of own) {
-    const accent = { 'en-US': 'American', 'en-GB': 'British' }[v.locale] || v.locale || (v.added ? 'Your voices' : v.gender ? 'Any accent' : 'Characters');
+    const accent = { 'en-US': 'American', 'en-GB': 'British', 'en-IE': 'Irish' }[v.locale] || (v.locale ? languageNames.of(v.locale) : v.added ? 'Your voices' : v.gender ? 'Any accent' : 'Characters');
     if (!groups.has(accent)) groups.set(accent, element('optgroup', { label: accent }));
-    const label = v.name + (v.gender ? ' (' + v.gender + ')' : '') + (v.default ? ' – default' : '');
+    const label = v.name + (v.gender ? ' (' + v.gender + ')' : '') + (v.default_for.length === model.languages.length ? ' – default' : '');
     groups.get(accent).append(element('option', { value: v.id, textContent: label }));
   }
   $('voice').replaceChildren(...groups.values());
   $('voice').value = (own.find(v => v.default) || own[0] || { id: '' }).id;
   describeVoice();
   updateControls();
+}
+
+/** Some voices suit only some languages, so a new language brings its own default. */
+function suggestVoice() {
+  const better = voices.find(v => v.model === $('model').value && v.default_for.includes($('language').value));
+  if (better) $('voice').value = better.id;
+  describeVoice();
 }
 
 function describeVoice() {
@@ -416,6 +424,7 @@ async function speak() {
 $('text').addEventListener('input', updateControls);
 $('model').addEventListener('change', showChoices);
 $('addVoice').addEventListener('submit', addVoice);
+$('language').addEventListener('change', suggestVoice);
 $('voice').addEventListener('change', describeVoice);
 $('speak').addEventListener('click', speak);
 $('stop').addEventListener('click', () => job && job.abort());

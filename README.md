@@ -3,7 +3,7 @@
 An HTTP API that turns text into speech on your own machine, using open-source voice models. No cloud calls and no GPU needed. The network is used only to download a model.
 
 **Port:** 9879  
-**Models:** [Phonon 31m](https://huggingface.co/onnx-community/phonon-31m-en-ONNX) (default; English, 42 voices) and [Supertonic 3](https://huggingface.co/supertone-oss-archive/supertonic-3) (31 languages, 10 voices), and [Pocket TTS](https://huggingface.co/KevinAHM/pocket-tts-onnx) (6 languages, in voices you copy)  
+**Models:** [Phonon 31m](https://huggingface.co/onnx-community/phonon-31m-en-ONNX) (default; English, 42 voices) and [Supertonic 3](https://huggingface.co/supertone-oss-archive/supertonic-3) (31 languages, 10 voices), and [Pocket TTS](https://huggingface.co/KevinAHM/pocket-tts-onnx) (6 languages, in voices you copy), and [ZONOS3-Mini](https://huggingface.co/Zyphra/ZONOS3-Mini) (up to 43 languages, 27 voices and voices you copy; for faster computers)  
 **Requires:** Docker
 
 ---
@@ -15,7 +15,7 @@ An HTTP API that turns text into speech on your own machine, using open-source v
 In a new folder:
 
 ```bash
-curl -fO https://raw.githubusercontent.com/vinnyvinnyvinny/local-speak/v1.2.0/docker-compose.yml
+curl -fO https://raw.githubusercontent.com/vinnyvinnyvinny/local-speak/v1.3.0/docker-compose.yml
 docker compose up -d
 ```
 
@@ -46,13 +46,17 @@ curl http://localhost:9879/speak \
 
 ## Models
 
-| | Phonon 31m | Supertonic 3 |
-|---|---|---|
-| Name | `phonon-31m` | `supertonic-3` |
-| Languages | English | 31, listed by `GET /models` |
-| Voices | 42, including 12 characters | 10, which all speak every language |
-| Download | 65 MB | 401 MB |
-| Licence | Apache 2.0 | OpenRAIL-M, which limits use |
+| | Phonon 31m | Supertonic 3 | Pocket TTS | ZONOS3-Mini |
+|---|---|---|---|---|
+| Name | `phonon-31m` | `supertonic-3` | `pocket-tts-en` and others | `zonos3-mini` |
+| Languages | English | 31 | 6, each its own download | 43, [some doubtful](#zonos3-mini) |
+| Voices | 42, including 12 characters | 10 | Only [ones you copy](#copying-a-voice) | 27, and ones you copy |
+| Download | 65 MB | 401 MB | 165 or 394 MB | 1.2 GB |
+| Memory | 1 GB | 1 GB | 2 GB | 3 GB |
+| Speed on a small laptop | 5× real time | 3× | 2×, or 0.8× if large | 0.7× |
+| Licence | Apache 2.0 | OpenRAIL-M, which limits use | CC BY 4.0, with uses Kyutai forbid | Apache 2.0 |
+
+`GET /models` lists each model's languages. The small laptop has a two-core Intel i3-10110U. Below 1× real time, speech can't play smoothly while it is being made.
 
 Phonon is the default. For another language, download Supertonic and name it in the request:
 
@@ -68,11 +72,28 @@ curl http://localhost:9879/speak \
 
 Supertonic's authors no longer maintain it. It misreads some long numbers, so the service writes out amounts, decimals and numbers from 1,000 in words first. It can't do that in Bulgarian, Estonian, Slovak or Slovenian: write those numbers as words yourself.
 
-On a laptop-class processor with two cores (Intel i3-10110U), both models speak about three times faster than real time.
+### ZONOS3-Mini
+
+This is the choice for a faster computer. It made the closest copies of a voice in our tests. It comes with its own program, made by its authors, which `speak pull` downloads along with it. There is one for Linux on Intel, AMD and ARM, and one for Macs with Apple silicon and macOS 14 or newer. Intel and AMD processors need AVX2, which almost all have had since 2015. The first request after a while takes longer, about 20 seconds on the small laptop above, as the model has to load.
+
+Its authors list 43 languages. We had each voice we thought might suit a language read one to three sentences, and a transcription model write down what it heard. That shows whether the words can be understood, not whether they sound natural:
+
+| Result | Languages |
+|---|---|
+| Understood well | Arabic, Bulgarian, Czech, Dutch, Finnish, Greek, Hebrew, Hungarian, Indonesian, Japanese, Malay, Norwegian, Polish, Romanian, Russian, Slovak, Tagalog, Tamil, Turkish, Ukrainian, Vietnamese |
+| Partly understood | Danish, Kannada, Marathi, Swedish, Thai, Urdu |
+| Unknown, as the transcription model couldn't judge them | Bengali, Georgian, Gujarati, Malayalam, Punjabi |
+| Not tested | Odia |
+
+English and the nine languages with native voices (Chinese, French, German, Hindi, Italian, Korean, Portuguese, Spanish and Telugu) aren't in the table. Have someone who speaks the language listen before you rely on any of them, above all those in the last three rows.
+
+The voice matters. Each carries its own accent into other languages: in Russian, the American voice couldn't be understood, but the Spanish one could. So if you name no voice, the service picks one for the language, going by these tests. `GET /voices` shows which.
+
+To use a graphics card, build [Zyphra's program](https://github.com/Zyphra/ZONOS3-Mini/tree/main/servers/ggml) with support for yours, then set `SPEAK_ZONOS_PROGRAM` to its path and `SPEAK_ZONOS_GPU=true`. On a Mac, `SPEAK_ZONOS_GPU=true` is enough. We haven't been able to test either.
 
 ### Copying a voice
 
-The `pocket-tts` models speak in a voice copied from a short recording. **Only copy a voice with its owner's consent.** The service asks you to confirm this for every voice.
+The `pocket-tts` models and `zonos3-mini` speak in a voice copied from a short recording. **Only copy a voice with its owner's consent.** The service asks you to confirm this for every voice.
 
 1. Set `SPEAK_CLONING=true` in `.env` and run `docker compose up -d`. It is off by default because there is no login: anyone who can reach the service can add voices and speak with them.
 2. Download a model, such as `pocket-tts-en`, in the browser page or with `speak pull`.
@@ -94,6 +115,8 @@ The `pocket-tts` models speak in a voice copied from a short recording. **Only c
 
 Use 10 to 15 seconds of clear speech (the rest is ignored) with little background noise, in the language you want it to speak. The result resembles the speaker, but isn't a perfect copy.
 
+These are the `pocket-tts` models:
+
 | Language | Models | Download |
 |---|---|---|
 | English | `pocket-tts-en` | 165 MB |
@@ -101,7 +124,7 @@ Use 10 to 15 seconds of clear speech (the rest is ignored) with little backgroun
 | German, Italian, Portuguese, Spanish | `pocket-tts-de`, `-it`, `-pt`, `-es` | 165 MB each |
 | The same, more accurate | `pocket-tts-de-large`, `-it-large`, `-pt-large`, `-es-large` | 394 MB each |
 
-On the i3 above, the small models speak about twice as fast as real time, but the large ones are slower than real time, so they need a faster processor to play as they speak. Small Spanish sometimes gets a word wrong, so use the large one if you can.
+On the small laptop above, the small models speak about twice as fast as real time, but the large ones are slower than real time, so they need a faster processor to play as they speak. Small Spanish sometimes gets a word wrong, so use the large one if you can.
 
 Recordings stay on the computer running the service, in a folder only it can read. Deleting a voice deletes its recording and everything learned from it.
 
@@ -171,9 +194,11 @@ Copy `.env.example` to `.env` and edit as needed, then run `docker compose up -d
 | `SPEAK_THREADS` | half of those available, from 2 to 4 | Processor threads to speak with. See [Speed and quality](#speed-and-quality) |
 | `SPEAK_SUPERTONIC_STEPS` | `5` | Supertonic's quality. More steps are slower, but can sound better |
 | `SPEAK_CACHE_DIR` | `~/.local-speak/models` | Where models are kept; without Docker only |
+| `SPEAK_ZONOS_PROGRAM` | — | Your own build of ZONOS3-Mini's program, to run instead of the downloaded one |
+| `SPEAK_ZONOS_GPU` | `false` | Whether that program uses a graphics card |
 | `SPEAK_CLONING` | `false` | Whether people can copy voices. See [Copying a voice](#copying-a-voice) |
 | `SPEAK_VOICES_DIR` | `~/.local-speak/voices` | Where recordings of added voices are kept; without Docker only |
-| `SPEAK_MEMORY_LIMIT` | `3g` | Memory limit, with Docker |
+| `SPEAK_MEMORY_LIMIT` | `4g` | Memory limit, with Docker |
 
 ### Speed and quality
 
@@ -273,7 +298,7 @@ To check an image, including whether its speech can be understood:
 scripts/smoke-test.sh local-speak:dev
 ```
 
-This downloads about 1.3 GB of models, and needs `jq`.
+This downloads about 2.4 GB of models, and needs `jq`.
 
 ### Releasing
 
@@ -282,8 +307,10 @@ This downloads about 1.3 GB of models, and needs `jq`.
 
 GitHub then tests the image on Intel/AMD and ARM, and publishes it only if both pass.
 
+ZONOS3-Mini's program is built separately, and only when it needs to change. Run the **ZONOS3-Mini program** workflow on GitHub, then copy the new release's name, checksums and sizes into `src/engines/zonos-programs.ts`.
+
 ---
 
 ## Licence
 
-[MIT](LICENSE). Models are downloaded separately, under their own licences: Phonon 31m is Apache 2.0, Supertonic 3 is OpenRAIL-M, which limits how it may be used, and Pocket TTS is CC BY 4.0, with uses that Kyutai forbid. Work by others included here, and in the Docker image, is listed in [the notices](THIRD-PARTY-NOTICES.txt).
+[MIT](LICENSE). Models are downloaded separately, under their own licences: Phonon 31m is Apache 2.0, Supertonic 3 is OpenRAIL-M, which limits how it may be used, Pocket TTS is CC BY 4.0, with uses that Kyutai forbid, and ZONOS3-Mini is Apache 2.0, with a program under the MIT licence. Work by others included here, and in the Docker image, is listed in [the notices](THIRD-PARTY-NOTICES.txt).

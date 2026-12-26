@@ -1,6 +1,6 @@
 import { createHash } from 'crypto';
 import { createReadStream, createWriteStream } from 'fs';
-import { mkdir, rename, rm } from 'fs/promises';
+import { chmod, mkdir, rename, rm } from 'fs/promises';
 import { dirname, join } from 'path';
 import { pipeline } from 'stream/promises';
 import { setTimeout as sleep } from 'timers/promises';
@@ -57,6 +57,7 @@ async function downloadFile(url: string, path: string, file: ModelFile, cancelle
       { signal },
     );
     if (hash.digest('hex') !== file.sha256) throw new Error(`${file.path} arrived damaged. Try again.`);
+    if (file.executable) await chmod(partial, 0o755);
     await rename(partial, path);
   } catch (err) {
     await rm(partial, { force: true });
@@ -81,7 +82,8 @@ export async function downloadModel(
     for (let file = waiting.shift(); file && !failed.signal.aborted; file = waiting.shift()) {
       const path = join(dir, file.path);
       if (await isIntact(path, file)) continue;
-      const url = `${host}/${model.repo}/resolve/${model.revision}/${model.folder ? `${model.folder}/` : ''}${file.path}`;
+      const place = [model.folder, file.path].filter(Boolean).join('/').split('/').map(encodeURIComponent).join('/');
+      const url = file.url ?? `${host}/${model.repo}/resolve/${model.revision}/${place}`;
       for (let attempt = 1; ; attempt++) {
         try {
           await downloadFile(url, path, file, failed.signal, stallMs);

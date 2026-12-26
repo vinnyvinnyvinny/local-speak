@@ -48,6 +48,7 @@ Every error is JSON, with a message for people in `error` and a fixed name for p
 | `409` | `download_in_progress` | The model is still downloading |
 | `500` | `speech_failed` | The model failed. If it keeps happening, pull it again |
 | `500` | `internal_error` | Something else went wrong |
+| `501` | `not_available_here` | From `POST /models/:name/pull`: the model has no program for this kind of computer |
 | `503` | `model_not_downloaded` | From `/speak`: pull the model first |
 | `503` | `ffmpeg_missing` | MP3, Opus and reading a recording need ffmpeg. The Docker image includes it |
 
@@ -86,7 +87,7 @@ Turns text into speech. The response body is the audio itself.
 | `opus` | `audio/ogg` | 32 kbit/s, in an Ogg file |
 | `pcm` | `audio/pcm;rate=24000;channels=1` | 16-bit samples alone, lowest byte first. The rate depends on the model |
 
-All have one channel. Phonon makes 24 kHz audio, and Supertonic 44.1 kHz.
+All have one channel. Phonon and Pocket TTS make 24 kHz audio, and Supertonic and ZONOS3-Mini 44.1 kHz.
 
 Response headers:
 
@@ -159,6 +160,8 @@ Under `/v1`, errors have OpenAI's shape, with the same `code` values as above:
 { "error": { "message": "Unknown model: other. Choose from: phonon-31m, supertonic-3", "type": "invalid_request_error", "param": null, "code": "unknown_model" } }
 ```
 
+`zonos3-mini` has stand-ins too: `savannah` for `alloy` and `nova`, `imogen` for `coral`, `marin` and `sage`, `wyatt` for `ash` and `verse`, `rupert` for `ballad` and `cedar`, `cillian` for `fable`, `jett` for `echo`, `thaddeus` for `onyx`, and `willow` for `shimmer`. The `pocket-tts` models have none, as they only speak in voices you add.
+
 ### GET /v1/models
 
 Lists the models in OpenAI's format. `GET /models` says more, including whether each is downloaded.
@@ -181,13 +184,14 @@ Lists voices. `?model=phonon-31m` limits it to one model.
       "description": "Efficient and firm, sincere in attention, with tidy articulation that holds up at phone bandwidth.",
       "model": "phonon-31m",
       "default": true,
+      "default_for": ["en"],
       "added": false
     }
   ]
 }
 ```
 
-`locale` is the accent, or `null` if it has no particular one. `gender` is `null` for character voices. `default` marks the voice each model uses when a request names none.
+`locale` is the accent, or `null` if it has no particular one. `gender` is `null` for character voices. `default` marks the voice each model uses when a request names none. ZONOS3-Mini's voices carry their accent into other languages, so it has a different default for most of them: `default_for` lists the languages each voice is used for.
 
 `added` marks voices people have added. Each is listed once for every model that can speak in it, and only while `SPEAK_CLONING` is on.
 
@@ -195,7 +199,7 @@ Lists voices. `?model=phonon-31m` limits it to one model.
 
 ### POST /voices
 
-Copies a voice from a recording, for the `pocket-tts` models. Needs `SPEAK_CLONING=true`. Send it as multipart form data:
+Copies a voice from a recording, for the `pocket-tts` models and `zonos3-mini`. Needs `SPEAK_CLONING=true`. Send it as multipart form data:
 
 ```bash
 curl http://localhost:9879/voices -F name=Anna -F consent=mine -F recording=@anna.m4a
@@ -247,6 +251,8 @@ Deletes an added voice, its recording, and everything learned from it. Works eve
       "restrictions": null,
       "terms_url": null,
       "clones": false,
+      "needs": "About 1 GB of memory. Fast on almost any computer.",
+      "available": true,
       "source": "https://huggingface.co/onnx-community/phonon-31m-en-ONNX",
       "downloaded": true,
       "downloading": false,
@@ -257,7 +263,7 @@ Deletes an added voice, its recording, and everything learned from it. Works eve
 }
 ```
 
-`restrictions` is a summary to show people before they download the model, or `null` if there are no limits on how it is used, and `terms_url` has them in full. `clones` says whether the model speaks in voices that people add. `cloning` says whether that is turned on, and `consent` lists what `POST /voices` accepts. `loaded` says whether it is in memory.
+`restrictions` is a summary to show people before they download the model, or `null` if there are no limits on how it is used, and `terms_url` has them in full. `clones` says whether the model speaks in voices that people add. `needs` says what the model asks of the computer, and `available` whether it can run on this kind at all. `cloning` says whether copying voices is turned on, and `consent` lists what `POST /voices` accepts. `loaded` says whether it is in memory.
 
 ---
 
@@ -300,7 +306,7 @@ Frees the model's memory now, after the current request. The next request loads 
 ### GET /health
 
 ```json
-{ "status": "ok", "version": "1.2.0", "loaded_model": null }
+{ "status": "ok", "version": "1.3.0", "loaded_model": null }
 ```
 
 `loaded_model` is `null` until the first request, and again after `SPEAK_MODEL_TTL` idle seconds.

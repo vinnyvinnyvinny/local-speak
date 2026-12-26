@@ -11,7 +11,7 @@ import { RequestError } from './errors.js';
 import {
   FORMATS, FORMAT_NAMES, STREAMING_FORMATS, canEncode, encode, isFormat, startEncoder, type Encoder, type FormatName,
 } from './formats.js';
-import { KNOWN_MODELS, isModelDownloaded, modelByName, modelDir, sizeMb, voiceById, type KnownModel, type Voice } from './models.js';
+import { KNOWN_MODELS, isModelDownloaded, modelByName, modelDir, runsHere, sizeMb, voiceById, type KnownModel, type Voice } from './models.js';
 import { OPENAI_PCM_RATE, fromOpenAi, openAiModels, toOpenAiError } from './openai.js';
 import { SpeechProcess, type SpeakRequest, type Speech } from './speech-process.js';
 import { isSpeakable } from './text.js';
@@ -43,19 +43,20 @@ function errorMessage(err: unknown): string {
 }
 
 /** The voice used when a request names none, if there is one. SPEAK_VOICE belongs to the default model. */
-function defaultVoice(model: KnownModel, config: Config): string | null {
-  return (model.name === config.model ? config.voice : null) ?? model.default_voice;
+function defaultVoice(model: KnownModel, config: Config, language = model.languages[0]): string | null {
+  return (model.name === config.model ? config.voice : null) ?? model.language_voices?.[language] ?? model.default_voice;
 }
 
 /** How GET /voices describes a voice. Added ones appear under every model that can speak in them. */
 function describeVoice(voice: Voice | AddedVoice, model: KnownModel, config: Config) {
   const common = { id: voice.id, name: voice.name, model: model.name, default: voice.id === defaultVoice(model, config) };
+  const defaultFor = model.languages.filter(language => voice.id === defaultVoice(model, config, language));
   if ('file' in voice) {
     const { file: _, ...details } = voice;
-    return { ...details, ...common, added: false };
+    return { ...details, ...common, default_for: defaultFor, added: false };
   }
   return {
-    ...common, languages: model.languages, locale: null, gender: null, description: `Added on ${voice.added_at.slice(0, 10)}.`, added: true,
+    ...common, languages: model.languages, locale: null, gender: null, description: `Added on ${voice.added_at.slice(0, 10)}.`, default_for: defaultFor, added: true,
   };
 }
 
@@ -87,25 +88,25 @@ async function parseSpeakRequest(body: unknown, config: Config, voices: VoiceSto
   if (!isSpeakable(text)) throw new RequestError(400, 'nothing_to_say', 'The text must contain at least one letter or number');
 
   const model = modelForRequest(optionalText('model') ?? config.model);
-  if (model.clones && !config.cloning) throw cloningIsOff();
-  const voiceId = optionalText('voice') ?? defaultVoice(model, config);
-  if (voiceId === null) {
-    throw new RequestError(400, 'voice_required',
-      `${model.name} has no voices of its own. Add one with POST /voices, then put its id in the voice field.`);
-  }
-  const added = model.clones ? await voices.get(voiceId.toLowerCase()) : null;
-  const voice = added ?? voiceById(model, voiceId);
-  if (!voice) {
-    throw new RequestError(400, 'unknown_voice',
-      `Unknown voice for ${model.name}: ${voiceId}. Use GET /voices to list available voices.`);
-  }
-
+  if (model.clones && !model.voices.length && !config.cloning) throw cloningIsOff();
   // A region, as in de-AT, makes no difference to any of the models.
   const language = (optionalText('language') ?? model.languages[0]).toLowerCase().split(/[-_]/)[0];
   if (!model.languages.includes(language)) {
     throw new RequestError(400, 'unsupported_language',
       `${model.name} does not speak this language: ${language}. Choose from: ${model.languages.join(', ')}`);
   }
+  const voiceId = optionalText('voice') ?? defaultVoice(model, config, language);
+  if (voiceId === null) {
+    throw new RequestError(400, 'voice_required',
+      `${model.name} has no voices of its own. Add one with POST /voices, then put its id in the voice field.`);
+  }
+  const added = model.clones && config.cloning ? await voices.get(voiceId.toLowerCase()) : null;
+  const voice = added ?? voiceById(model, voiceId);
+  if (!voice) {
+    throw new RequestError(400, 'unknown_voice',
+      `Unknown voice for ${model.name}: ${voiceId}. Use GET /voices to list available voices.`);
+  }
+
   const format = optionalText('format') ?? 'wav';
   if (!isFormat(format)) {
     throw new RequestError(400, 'unsupported_format', `Unsupported format: ${format}. Choose from: ${FORMAT_NAMES.join(', ')}`);
@@ -181,7 +182,9 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
         recording,
         language,
         cacheDir: config.cacheDir,
-        options: { threads: config.threads, supertonicSteps: config.supertonicSteps },
+        options: {
+          threads: config.threads, supertonicSteps: config.supertonicSteps, zonosProgram: config.zonosProgram, zonosGpu: config.zonosGpu,
+        },
         modelTtl: config.modelTtl,
         signal,
         onLoaded: () => { status = 'speaking'; },
@@ -220,6 +223,9 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
       );
     });
   }
+
+  /** Whether it can run on this kind of computer. */
+  const isAvailable = (model: KnownModel) => runsHere(model) || config.zonosProgram !== null;
 
   function requestedModel(request: FastifyRequest): KnownModel {
     const { name } = request.params as { name: string };
@@ -280,6 +286,8 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
       restrictions: m.restrictions,
       terms_url: m.terms_url,
       clones: m.clones,
+      needs: m.needs,
+      available: isAvailable(m),
       source: `https://huggingface.co/${m.repo}`,
       downloaded: isModelDownloaded(m, config.cacheDir),
       downloading: downloading.has(m.name),
@@ -331,6 +339,9 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
   // Pulling a model that is already there checks it, and replaces any damaged files.
   server.post('/models/:name/pull', async (request, reply) => {
     const model = requestedModel(request);
+    if (!isAvailable(model)) {
+      throw new RequestError(501, 'not_available_here', `${model.name} has no program for this kind of computer. You can build one and set SPEAK_ZONOS_PROGRAM to its path.`);
+    }
     startDownload(model);
     return reply.status(202).send({ status: 'downloading', model: model.name });
   });

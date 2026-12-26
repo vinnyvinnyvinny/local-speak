@@ -158,7 +158,7 @@ program
 
 program
   .command('add-voice <recording>')
-  .description('Copy a voice from a recording, for the pocket-tts models. Needs SPEAK_CLONING=true')
+  .description('Copy a voice from a recording, for the pocket-tts and zonos3-mini models. Needs SPEAK_CLONING=true')
   .requiredOption('-n, --name <name>', 'what to call it')
   .option('--mine', 'this is my own voice')
   .option('--permission', 'the speaker has explicitly agreed to have their voice copied and used here')
