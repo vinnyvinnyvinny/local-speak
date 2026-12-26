@@ -1,0 +1,107 @@
+name: ZONOS3-Mini program
+
+# Builds Zyphra's program that runs ZONOS3-Mini, and publishes it as a release for `speak pull` to fetch.
+# Run by hand, and only when the program should change. Then copy the checksums it prints into
+# src/engines/zonos-programs.ts.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release to create, such as zonos3-server-1
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  SOURCE: 9d9dfaae33f8b8303f22966e7b047fb976f261b2
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          # Built on the same Debian as the Docker image, so that the program finds the libraries it needs there.
+          - { name: linux-x64, runner: ubuntu-24.04, container: "rust:1-bookworm" }
+          - { name: linux-arm64, runner: ubuntu-24.04-arm, container: "rust:1-bookworm", flags: -DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod }
+          # Without OpenMP, which Macs don't come with.
+          - { name: darwin-arm64, runner: macos-15, flags: -DGGML_OPENMP=OFF }
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "14.0" # the oldest macOS it runs on
+    steps:
+      - name: Install what the build needs
+        if: matrix.container
+        run: apt-get update && apt-get install -y --no-install-recommends cmake jq
+      - uses: actions/checkout@v7
+      - name: Fetch the source
+        run: |
+          git init -q source && cd source
+          git fetch -q --depth 1 https://github.com/Zyphra/ZONOS3-Mini.git "$SOURCE"
+          git checkout -q FETCH_HEAD
+          git submodule update --init --depth 1 servers/ggml/ggml third_party/zyphra-textnorm
+          git apply ../patches/zonos-threads.patch
+      - name: Build
+        working-directory: source/servers/ggml
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF ${{ matrix.flags }}
+          cmake --build build -j 4 --target zonos3-server
+          strip build/zonos3-server
+          # Macs refuse a program whose signature doesn't match, and strip changes the program.
+          if [ "$RUNNER_OS" = macOS ]; then codesign --force --sign - build/zonos3-server; fi
+          mv build/zonos3-server "$GITHUB_WORKSPACE/zonos3-server-${{ matrix.name }}"
+      - name: Check that it starts, and show the libraries it needs
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then otool -L zonos3-server-*; else ldd zonos3-server-*; fi
+          # It has no model here, so it should start and say so.
+          { ./zonos3-server-${{ matrix.name }} none.gguf 2>&1 || true; } | grep 'failed to load model'
+      - name: Collect the licences of everything in it
+        if: matrix.name == 'linux-x64'
+        run: |
+          cd source
+          for file in LICENSE NOTICE third_party/licenses/* servers/ggml/ggml/LICENSE servers/ggml/vendor/*/LICENSE \
+            third_party/zyphra-textnorm/LICENSE third_party/zyphra-textnorm/NOTICE third_party/zyphra-textnorm/licenses/*; do
+            printf '\n==== %s ====\n\n' "$file"
+            cat "$file"
+          done > ../zonos3-server-licences.txt
+          # These three keep their licence at the top of the file. The first two use the MIT licence, printed above.
+          for file in httplib.h json.hpp pocketfft_hdronly.hpp; do
+            printf '\n==== %s ====\n\n' "$file"
+            sed -n '1,/^#ifndef/p' "servers/ggml/vendor/$file" | sed '$d'
+          done >> ../zonos3-server-licences.txt
+          grep -h SPDX-FileCopyrightText servers/ggml/vendor/json.hpp | sort -u >> ../zonos3-server-licences.txt
+          # Some of these packages are only for tools that aren't in the program. Listing them does no harm.
+          cargo metadata --format-version 1 --locked --manifest-path third_party/zyphra-textnorm/Cargo.toml |
+            jq -r '.packages[] | select(.source) | [.name, .version, .license // "", .manifest_path] | @tsv' |
+            while IFS=$'\t' read -r name version licence manifest; do
+              printf '\n==== Rust package %s %s: %s ====\n\n' "$name" "$version" "$licence"
+              find "$(dirname "$manifest")" -maxdepth 1 -type f \( -iname 'licen[sc]e*' -o -iname 'copying*' -o -iname 'notice*' -o -iname 'unlicense*' \) -exec cat {} +
+            done >> ../zonos3-server-licences.txt
+          printf '\n==== Rust standard library ====\n\nMIT or Apache-2.0. https://github.com/rust-lang/rust\n' >> ../zonos3-server-licences.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: zonos3-server-*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      - run: |
+          sha256sum zonos3-server-* | tee checksums.txt
+          wc -c zonos3-server-*
+          gh release create "$TAG" zonos3-server-* checksums.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "ZONOS3-Mini program ($TAG)" \
+            --notes "Zyphra's program for running ZONOS3-Mini, built from https://github.com/Zyphra/ZONOS3-Mini at $SOURCE with patches/zonos-threads.patch. local-speak downloads it with the model. This is not a release of local-speak itself."

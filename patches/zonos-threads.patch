@@ -1,0 +1,24 @@
+diff --git a/servers/ggml/src/zonos3.cpp b/servers/ggml/src/zonos3.cpp
+index 21a6d77..872d495 100644
+--- a/servers/ggml/src/zonos3.cpp
++++ b/servers/ggml/src/zonos3.cpp
+@@ -3,6 +3,8 @@
+ #include "compat.h"
+ #include "backend-device.h"
+ #include "gguf.h"
++#include "ggml-cpu.h"
++#include <cstdlib>
+ 
+ #include <cmath>
+ #include <cstdio>
+@@ -222,6 +224,10 @@ bool zonos3_model_load(zonos3_model & m, const char * path, bool use_gpu) {
+     m.is_gpu = zonos3_backend_is_gpu(dev);
+     m.ctx_w = meta;
+     if (!m.backend) { fprintf(stderr, "zonos3: backend initialization failed\n"); return fail(); }
++    // local-speak: use as many threads as the service is set to.
++    if (const char * threads = getenv("ZONOS3_THREADS"); threads && !m.is_gpu) {
++        ggml_backend_cpu_set_n_threads(m.backend, std::max(1, atoi(threads)));
++    }
+     std::vector<ggml_backend_buffer_type_t> extra_bufts;
+     if (!m.is_gpu) {
+         auto get_extra = (ggml_backend_dev_get_extra_bufts_t) ggml_backend_reg_get_proc_address(
