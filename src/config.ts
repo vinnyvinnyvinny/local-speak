@@ -17,6 +17,9 @@ export interface Config {
   /** Supertonic's quality: more steps are slower, but can sound better. */
   supertonicSteps: number;
   cacheDir: string;
+  /** Whether people may add voices and speak with them. */
+  cloning: boolean;
+  voicesDir: string;
   /** Extra host names the service may be reached by, or called from by a web page. */
   allowedHosts: string[];
 }
@@ -41,6 +44,12 @@ function wholeNumber(name: string, value: unknown, min: number, max: number): nu
   return n;
 }
 
+function trueOrFalse(name: string, value: unknown): boolean {
+  const text = String(value);
+  if (text !== 'true' && text !== 'false') throw new Error(`${name} must be true or false, not "${text}"`);
+  return text === 'true';
+}
+
 function knownModel(name: string): KnownModel {
   const model = modelByName(name);
   if (!model) {
@@ -50,6 +59,7 @@ function knownModel(name: string): KnownModel {
 }
 
 function knownVoice(id: string, model: KnownModel): string {
+  if (model.clones) return id.toLowerCase(); // added by people, so checked when it is used
   const voice = voiceById(model, id);
   if (!voice) {
     throw new Error(`SPEAK_VOICE "${id}" is not a voice of ${model.name}. Choose from: ${model.voices.map(v => v.id).join(', ')}`);
@@ -79,6 +89,8 @@ export async function loadConfig(): Promise<Config> {
     threads: wholeNumber('SPEAK_THREADS', env('SPEAK_THREADS') ?? file.threads ?? defaultThreads(), 1, 256),
     supertonicSteps: wholeNumber('SPEAK_SUPERTONIC_STEPS', env('SPEAK_SUPERTONIC_STEPS') ?? file.supertonicSteps ?? 5, 1, 100),
     cacheDir: env('SPEAK_CACHE_DIR') ?? file.cacheDir ?? join(homedir(), '.local-speak', 'models'),
+    cloning: trueOrFalse('SPEAK_CLONING', env('SPEAK_CLONING') ?? file.cloning ?? false),
+    voicesDir: env('SPEAK_VOICES_DIR') ?? file.voicesDir ?? join(homedir(), '.local-speak', 'voices'),
     allowedHosts: env('ALLOWED_HOSTS')?.split(',').map(h => h.trim()).filter(Boolean) ?? file.allowedHosts ?? [],
   };
 }

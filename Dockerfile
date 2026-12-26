@@ -14,7 +14,7 @@ FROM node:24-bookworm-slim
 LABEL org.opencontainers.image.source=https://github.com/vinnyvinnyvinny/local-speak \
       org.opencontainers.image.licenses=MIT
 WORKDIR /app
-# ffmpeg makes the MP3 and Opus files.
+# ffmpeg makes the MP3 and Opus files, and reads recordings of voices.
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
   && rm -rf /var/lib/apt/lists/*
 COPY LICENSE THIRD-PARTY-NOTICES.txt ./
@@ -26,12 +26,13 @@ RUN ln -s /app/dist/cli.js /usr/local/bin/speak
 ENV PORT=9879
 ENV HOST=0.0.0.0
 ENV SPEAK_CACHE_DIR=/data/models
+ENV SPEAK_VOICES_DIR=/data/voices
 
 # Run as the unprivileged "node" user (uid 1000).
-RUN mkdir -p /data/models && chown -R node:node /data
+RUN mkdir -p /data/models /data/voices && chown -R node:node /data
 USER node
 
-VOLUME ["/data/models"]
+VOLUME ["/data/models", "/data/voices"]
 EXPOSE 9879
 
 # Speech is made in its own process, so /health answers meanwhile. The timeout allows for a busy CPU.

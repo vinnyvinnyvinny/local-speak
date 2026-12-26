@@ -13,6 +13,8 @@ export interface SpeakRequest {
   text: string;
   model: string;
   voice: string;
+  /** The recording to copy, if the voice isn't one of the model's own. */
+  recording: string | null;
   language: string;
   cacheDir: string;
   /** Take effect when the model is next loaded. */

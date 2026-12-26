@@ -1,5 +1,5 @@
 import { spawn } from 'child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'http';
 import type { AddressInfo } from 'net';
 import { tmpdir } from 'os';
@@ -77,7 +77,7 @@ it.each([[null, 0], ['no network', 1]])('pull waits for a download already runni
   answers['GET /models'] = (req, res) => json(200, {
     default: 'm',
     // The first look is for the licence.
-    models: [{ name: 'm', restrictions: 'No impersonation.', licence_url: 'https://l', downloading: ++polls < 3, downloaded: polls > 1 && !download_error, download_error }],
+    models: [{ name: 'm', restrictions: 'No impersonation.', terms_url: 'https://l', downloading: ++polls < 3, downloaded: polls > 1 && !download_error, download_error }],
   })(req, res);
   const result = await speak(['pull', 'm']);
   expect(result.code).toBe(code);
@@ -97,4 +97,20 @@ it('says so when the service is not running', async () => {
   const { code, err } = await speak(['health']);
   expect(code).toBe(1);
   expect(err).toContain('Is it running? Use: speak start');
+});
+
+it('add-voice sends the recording, but only with consent', async () => {
+  const recording = join(dir, 'me.ogg');
+  writeFileSync(recording, 'the recording');
+  let sent = '';
+  answers['POST /voices'] = async (req, res) => {
+    sent = await text(req);
+    json(201, { id: 'anna', name: 'Anna' })(req, res);
+  };
+  const refused = await speak(['add-voice', recording, '--name', 'Anna']);
+  expect([refused.code, sent]).toEqual([1, '']);
+  expect(refused.err).toContain('owner\'s consent');
+  const result = await speak(['add-voice', recording, '--name', 'Anna', '--mine']);
+  expect(result).toMatchObject({ code: 0, out: expect.stringContaining('--voice anna') });
+  for (const part of ['name="consent"\r\n\r\nmine', 'name="name"\r\n\r\nAnna', 'filename="me.ogg"', 'the recording']) expect(sent).toContain(part);
 });

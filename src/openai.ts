@@ -1,13 +1,13 @@
 // Lets apps written for OpenAI's speech API use this service, by changing only the address.
 import { RequestError } from './errors.js';
 import { STREAMING_FORMATS, isFormat } from './formats.js';
-import { KNOWN_MODELS, modelByName, voiceById } from './models.js';
+import { KNOWN_MODELS, modelByName, voiceById, type KnownModel } from './models.js';
 
 /** Raw audio has no header to say its rate, so apps rely on OpenAI's. */
 export const OPENAI_PCM_RATE = 24_000;
 
 // Many apps offer only OpenAI's own voice names. These are stand-ins, not imitations.
-const VOICES: Record<string, { phonon: string; supertonic: string }> = {
+export const OPENAI_VOICES: Record<string, Partial<Record<KnownModel['engine'], string>>> = {
   alloy: { phonon: 'harper', supertonic: 'f1' },
   ash: { phonon: 'preston', supertonic: 'm1' },
   ballad: { phonon: 'toby', supertonic: 'm2' },
@@ -40,8 +40,8 @@ export function fromOpenAi(body: unknown, defaultModel: string): Record<string, 
 
   const given = fields['voice'];
   const voice = typeof given === 'object' && given !== null ? (given as { id?: unknown }).id : given;
-  const standIn = typeof voice === 'string' && !voiceById(model, voice) && Object.hasOwn(VOICES, voice.toLowerCase())
-    ? VOICES[voice.toLowerCase()][model.engine] : undefined;
+  const standIn = typeof voice === 'string' && !voiceById(model, voice) && Object.hasOwn(OPENAI_VOICES, voice.toLowerCase())
+    ? OPENAI_VOICES[voice.toLowerCase()][model.engine] : undefined;
 
   if (speed !== undefined && speed !== null && speed !== 1) {
     throw new RequestError(400, 'unsupported_speed', 'The speed cannot be changed. Leave out speed, or set it to 1.');

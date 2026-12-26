@@ -4,7 +4,7 @@ import type { ChildProcess } from 'child_process';
 import { SpeechProcess } from '../src/speech-process.js';
 
 const FAKE_WORKER = fileURLToPath(new URL('./fake-worker.mjs', import.meta.url));
-const job = { model: 'fake', voice: 'v', cacheDir: '/none', options: { threads: 2, supertonicSteps: 5 }, modelTtl: -1 };
+const job = { model: 'fake', voice: 'v', recording: null, language: 'en', cacheDir: '/none', options: { threads: 2, supertonicSteps: 5 }, modelTtl: -1 };
 const pidOf = (process: SpeechProcess) => (process as unknown as { child: ChildProcess | null }).child?.pid;
 
 let speech: SpeechProcess;

@@ -2,11 +2,13 @@
 // up the HTTP server, and ending the process is what frees a model's memory.
 import { ENGINES } from './engines/engines.js';
 import type { EngineOptions, SpeechEngine } from './engines/types.js';
+import { join } from 'path';
 import { modelByName, modelDir, voiceById } from './models.js';
 import { toPcm16 } from './wav.js';
 
 export type WorkerRequest =
-  | { type: 'speak'; text: string; model: string; voice: string; language: string; cacheDir: string; options: EngineOptions }
+  /** `recording` is the voice to copy, if it isn't one of the model's own. */
+  | { type: 'speak'; text: string; model: string; voice: string; recording: string | null; language: string; cacheDir: string; options: EngineOptions }
   | { type: 'cancel' };
 
 export type WorkerReply =
@@ -21,17 +23,19 @@ const reply = (message: WorkerReply) => { process.send?.(message); };
 
 async function speak(request: Extract<WorkerRequest, { type: 'speak' }>): Promise<void> {
   const model = modelByName(request.model);
-  const voice = model && voiceById(model, request.voice);
-  if (!model || !voice) throw new Error(`Unknown model or voice: ${request.model}, ${request.voice}`);
+  const own = model && voiceById(model, request.voice);
+  if (!model || !(request.recording || own)) throw new Error(`Unknown model or voice: ${request.model}, ${request.voice}`);
+  const dir = modelDir(model, request.cacheDir);
+  const voicePath = request.recording ?? join(dir, own!.file.path);
 
   if (current?.model !== model.name) {
     await current?.engine.dispose(); // only one model stays in memory
     current = null;
-    const engine = await ENGINES[model.engine](model, modelDir(model, request.cacheDir), request.options);
+    const engine = await ENGINES[model.engine](model, dir, request.options);
     current = { model: model.name, engine };
   }
   reply({ type: 'loaded' });
-  for await (const { samples, cutOff } of current.engine.speak(request.text, voice, request.language)) {
+  for await (const { samples, cutOff } of current.engine.speak(request.text, voicePath, request.language)) {
     if (cancelled) break;
     reply({ type: 'audio', pcm: toPcm16(samples), sampleRate: current.engine.sampleRate, cutOff });
   }

@@ -3,7 +3,6 @@
 import { readFile } from 'fs/promises';
 import * as ort from 'onnxruntime-node';
 import { join } from 'path';
-import type { Voice } from '../models.js';
 import { writeNumbers } from '../numbers.js';
 import { splitText } from '../text.js';
 import type { EngineLoader, SpeechEngine, SpeechPart } from './types.js';
@@ -59,7 +58,6 @@ class SupertonicEngine implements SpeechEngine {
   private readonly latentSize: number;
 
   constructor(
-    private readonly dir: string,
     /** More are slower, but can sound better. */
     private readonly steps: number,
     settings: Settings,
@@ -75,8 +73,8 @@ class SupertonicEngine implements SpeechEngine {
     this.latentSize = settings.ttl.latent_dim * settings.ttl.chunk_compress_factor;
   }
 
-  async *speak(text: string, voice: Voice, language: string): AsyncIterable<SpeechPart> {
-    const style = await this.loadVoice(voice);
+  async *speak(text: string, voicePath: string, language: string): AsyncIterable<SpeechPart> {
+    const style = await this.loadVoice(voicePath);
     const target = DENSE_LANGUAGES.includes(language) ? PASSAGE_CHARACTERS_DENSE : PASSAGE_CHARACTERS;
     let first = true;
     for (const passage of splitText(await writeNumbers(text, language), target, t => t.length)) {
@@ -93,8 +91,8 @@ class SupertonicEngine implements SpeechEngine {
     await Promise.all([this.durationPredictor, this.textEncoder, this.estimator, this.vocoder].map(s => s.release()));
   }
 
-  private async loadVoice(voice: Voice): Promise<Style> {
-    const file = JSON.parse(await readFile(join(this.dir, voice.file.path), 'utf-8')) as
+  private async loadVoice(path: string): Promise<Style> {
+    const file = JSON.parse(await readFile(path, 'utf-8')) as
       Record<'style_ttl' | 'style_dp', { data: number[][][]; dims: number[] }>;
     const tensor = ({ data, dims }: { data: number[][][]; dims: number[] }) => floats(Float32Array.from(data.flat(2)), dims);
     return { ttl: tensor(file.style_ttl), dp: tensor(file.style_dp) };
@@ -136,7 +134,7 @@ export const loadSupertonic: EngineLoader = async (_model, dir, { threads, super
   const sessionOptions = { intraOpNumThreads: threads, interOpNumThreads: 1 };
   const json = async <T>(name: string) => JSON.parse(await readFile(join(dir, 'onnx', name), 'utf-8')) as T;
   const session = (name: string) => ort.InferenceSession.create(join(dir, 'onnx', name), sessionOptions);
-  return new SupertonicEngine(dir, supertonicSteps, ...await Promise.all([
+  return new SupertonicEngine(supertonicSteps, ...await Promise.all([
     json<Settings>('tts.json'),
     json<number[]>('unicode_indexer.json'),
     session('duration_predictor.onnx'),

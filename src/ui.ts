@@ -39,12 +39,16 @@ section { background: var(--surface); border: 1px solid var(--border); border-ra
 .model { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .model + .model { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
 a { color: var(--link); }
-textarea, select {
+textarea, select, input[type=text] {
   width: 100%; font: inherit; color: var(--text); background: var(--field);
   border: 1px solid var(--border); border-radius: 7px; padding: 9px 10px;
 }
 textarea { min-height: 130px; resize: vertical; display: block; margin-top: 4px; }
-select { margin-top: 4px; }
+select, input[type=text] { margin-top: 4px; }
+#models { max-height: 420px; overflow-y: auto; }
+fieldset { border: 0; padding: 0; margin: 12px 0; }
+legend, #addVoice label { color: var(--muted); font-size: 13px; }
+fieldset label { display: block; margin-top: 4px; color: var(--text) !important; }
 :focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 .row { display: flex; gap: 12px; margin-top: 12px; }
 .row label { flex: 1; min-width: 0; }
@@ -100,6 +104,23 @@ audio { width: 100%; display: block; margin-bottom: 10px; }
       <a id="save" class="button" hidden>Save</a>
     </div>
   </section>
+  <section>
+    <h2>Your voices</h2>
+    <p id="cloningOff" class="muted" hidden>The pocket-tts models can speak in a voice copied from a recording. That is turned off. To turn it on, set <code>SPEAK_CLONING=true</code> and restart the service.</p>
+    <div id="cloningOn" hidden>
+      <p class="muted">Copy a voice from a recording, then choose a pocket-tts model above to speak with it. The recording stays on the computer running this service.</p>
+      <div id="addedVoices"></div>
+      <form id="addVoice">
+        <div class="row">
+          <label>Name <input type="text" id="voiceName" maxlength="60" required></label>
+          <label>Recording, 10 to 15 seconds of clear speech<br><input type="file" id="recording" accept="audio/*,video/mp4,video/webm" required></label>
+        </div>
+        <fieldset id="consent"><legend>Whose voice is it? Only copy a voice with its owner's consent.</legend></fieldset>
+        <div class="actions"><button id="add" class="primary">Add voice</button><span id="voiceProgress" class="muted" role="status"></span></div>
+        <p id="voiceError" class="error" role="alert" hidden></p>
+      </form>
+    </div>
+  </section>
 </main>
 <script>
 const $ = id => document.getElementById(id);
@@ -133,9 +154,9 @@ async function api(path, options) {
   return response;
 }
 
-function showError(message) {
-  $('error').textContent = message;
-  $('error').hidden = !message;
+function showError(message, id = 'error') {
+  $(id).textContent = message;
+  $(id).hidden = !message;
 }
 
 // ── Models ──────────────────────────────────────────────────────────────────
@@ -149,12 +170,14 @@ function showModels() {
   $('models').replaceChildren(...models.map(m => {
     const state = m.downloading ? 'Downloading…' : m.downloaded ? 'Downloaded' : 'Not downloaded';
     const details = element('div', { className: 'muted' }, [
-      m.size_mb + ' MB · ' + m.voices + ' voices · ' + (m.languages.length > 1 ? m.languages.length + ' languages' : languageNames.of(m.languages[0])) + ' · ',
-      element('a', { href: m.licence_url, target: '_blank', rel: 'noopener', textContent: m.licence + ' licence' }), ' · ',
+      m.size_mb + ' MB · ' + (m.clones ? 'copies voices' : m.voices + ' voices') + ' · ' + (m.languages.length > 1 ? m.languages.length + ' languages' : languageNames.of(m.languages[0])) + ' · ',
+      element('a', { href: m.licence_url, target: '_blank', rel: 'noopener', textContent: m.licence + ' licence' }), ' · by ' + m.credit + ' · ',
       element('a', { href: m.source, target: '_blank', rel: 'noopener', textContent: 'source' }), ' · ' + state,
     ]);
     const info = element('div', {}, [element('strong', { textContent: m.name }), details]);
-    if (m.restrictions) info.append(element('div', { className: 'muted', textContent: m.restrictions }));
+    if (m.restrictions) info.append(element('div', { className: 'muted' }, [
+      m.restrictions + ' ', element('a', { href: m.terms_url, target: '_blank', rel: 'noopener', textContent: 'Full terms' }),
+    ]));
     if (m.download_error) info.append(element('div', { className: 'error', textContent: 'Download failed: ' + m.download_error }));
     const canDownload = !m.downloading && (!m.downloaded || m.download_error);
     return element('div', { className: 'model' }, canDownload || m.downloading
@@ -177,8 +200,10 @@ let shownModels = '';
 async function refresh() {
   try {
     const answer = await (await api('/models')).json();
-    models = answer.models;
+    // Models that copy voices are no use while that is turned off.
+    models = answer.models.filter(m => answer.cloning || !m.clones || m.name === answer.default);
     maxChars = answer.max_chars;
+    showCloning(answer);
     // Redrawing only on a change keeps keyboard focus where it is.
     if (JSON.stringify(models) !== shownModels) showModels();
     shownModels = JSON.stringify(models);
@@ -200,11 +225,11 @@ async function keepRefreshing() {
 // ── Choices ─────────────────────────────────────────────────────────────────
 
 async function loadChoices(defaultModel) {
-  const answer = await (await api('/voices')).json();
+  voices = (await (await api('/voices')).json()).voices;
   $('model').replaceChildren(...models.map(m => element('option', { value: m.name, textContent: m.name + (m.name === defaultModel ? ' – default' : '') })));
   $('model').value = defaultModel;
-  voices = answer.voices;
   showChoices();
+  showAddedVoices();
 }
 
 /** Offers the chosen model's languages and voices. */
@@ -218,19 +243,85 @@ function showChoices() {
   const own = voices.filter(v => v.model === model.name);
   const groups = new Map();
   for (const v of own) {
-    const accent = { 'en-US': 'American', 'en-GB': 'British' }[v.locale] || v.locale || (v.gender ? 'Any accent' : 'Characters');
+    const accent = { 'en-US': 'American', 'en-GB': 'British' }[v.locale] || v.locale || (v.added ? 'Your voices' : v.gender ? 'Any accent' : 'Characters');
     if (!groups.has(accent)) groups.set(accent, element('optgroup', { label: accent }));
     const label = v.name + (v.gender ? ' (' + v.gender + ')' : '') + (v.default ? ' – default' : '');
     groups.get(accent).append(element('option', { value: v.id, textContent: label }));
   }
   $('voice').replaceChildren(...groups.values());
-  $('voice').value = own.find(v => v.default).id;
+  $('voice').value = (own.find(v => v.default) || own[0] || { id: '' }).id;
   describeVoice();
   updateControls();
 }
 
 function describeVoice() {
-  $('description').textContent = voices.find(v => v.model === $('model').value && v.id === $('voice').value).description;
+  const voice = voices.find(v => v.model === $('model').value && v.id === $('voice').value);
+  $('description').textContent = voice ? voice.description : 'This model has no voices of its own. Add one under Your voices.';
+}
+
+// ── Your voices ─────────────────────────────────────────────────────────────
+
+function showCloning({ cloning, consent }) {
+  $('cloningOff').hidden = cloning;
+  $('cloningOn').hidden = !cloning;
+  if (!cloning || $('consent').children.length > 1) return;
+  $('consent').append(...Object.entries(consent).map(([value, meaning]) =>
+    element('label', {}, [element('input', { type: 'radio', name: 'consent', value, required: true }), ' ' + meaning])));
+}
+
+/** The added voices, once each: they are listed under every model that can use them. */
+function addedVoices() {
+  return [...new Map(voices.filter(v => v.added).map(v => [v.id, v])).values()];
+}
+
+function showAddedVoices() {
+  $('addedVoices').replaceChildren(...addedVoices().map(v => element('div', { className: 'model' }, [
+    element('div', {}, [element('strong', { textContent: v.name }), element('div', { className: 'muted', textContent: v.description })]),
+    element('button', { textContent: 'Delete', onclick: () => removeVoice(v) }),
+  ])));
+}
+
+async function reloadVoices(select) {
+  voices = (await (await api('/voices')).json()).voices;
+  showAddedVoices();
+  const [language, voice] = [$('language').value, select || $('voice').value];
+  showChoices();
+  $('language').value = language;
+  if (voices.some(v => v.model === $('model').value && v.id === voice)) $('voice').value = voice;
+  describeVoice();
+  updateControls();
+}
+
+async function removeVoice(voice) {
+  if (!confirm('Delete the voice ' + voice.name + ' and its recording? This cannot be undone.')) return;
+  showError('', 'voiceError');
+  try {
+    await api('/voices/' + encodeURIComponent(voice.id), { method: 'DELETE' });
+    await reloadVoices();
+  } catch (err) {
+    showError(err.message, 'voiceError');
+  }
+}
+
+async function addVoice(event) {
+  event.preventDefault();
+  const form = new FormData();
+  form.append('name', $('voiceName').value);
+  form.append('consent', document.querySelector('[name=consent]:checked').value);
+  form.append('recording', $('recording').files[0]);
+  showError('', 'voiceError');
+  $('add').disabled = true;
+  $('voiceProgress').textContent = 'Adding…';
+  try {
+    const added = await (await api('/voices', { method: 'POST', body: form })).json();
+    $('addVoice').reset();
+    await reloadVoices(added.id);
+    $('voiceProgress').textContent = added.name + ' is ready.';
+  } catch (err) {
+    $('voiceProgress').textContent = '';
+    showError(err.message, 'voiceError');
+  }
+  $('add').disabled = false;
 }
 
 // ── Speaking ────────────────────────────────────────────────────────────────
@@ -240,7 +331,7 @@ function updateControls() {
   const model = currentModel();
   $('count').textContent = length.toLocaleString() + (maxChars < Infinity ? ' / ' + maxChars.toLocaleString() : '') + ' characters';
   $('count').className = length > maxChars ? 'error' : '';
-  $('speak').disabled = Boolean(job) || !model || !model.downloaded || !$('text').value.trim() || length > maxChars;
+  $('speak').disabled = Boolean(job) || !model || !$('voice').value || !model.downloaded || !$('text').value.trim() || length > maxChars;
   $('stop').hidden = !job;
   if (!job) $('progress').textContent = model && !model.downloaded ? 'Download the model first.' : '';
 }
@@ -324,6 +415,7 @@ async function speak() {
 
 $('text').addEventListener('input', updateControls);
 $('model').addEventListener('change', showChoices);
+$('addVoice').addEventListener('submit', addVoice);
 $('voice').addEventListener('change', describeVoice);
 $('speak').addEventListener('click', speak);
 $('stop').addEventListener('click', () => job && job.abort());

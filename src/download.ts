@@ -81,7 +81,7 @@ export async function downloadModel(
     for (let file = waiting.shift(); file && !failed.signal.aborted; file = waiting.shift()) {
       const path = join(dir, file.path);
       if (await isIntact(path, file)) continue;
-      const url = `${host}/${model.repo}/resolve/${model.revision}/${file.path}`;
+      const url = `${host}/${model.repo}/resolve/${model.revision}/${model.folder ? `${model.folder}/` : ''}${file.path}`;
       for (let attempt = 1; ; attempt++) {
         try {
           await downloadFile(url, path, file, failed.signal, stallMs);

@@ -1,4 +1,4 @@
-import type { KnownModel, Voice } from '../models.js';
+import type { KnownModel } from '../models.js';
 
 export interface SpeechPart {
   /** Mono audio, from -1 to 1. */
@@ -11,7 +11,7 @@ export interface SpeechPart {
 export interface SpeechEngine {
   readonly sampleRate: number;
   /** Speaks the text a sentence or two at a time. Calls must not overlap. */
-  speak(text: string, voice: Voice, language: string): AsyncIterable<SpeechPart>;
+  speak(text: string, voicePath: string, language: string): AsyncIterable<SpeechPart>;
   dispose(): Promise<void>;
 }
 

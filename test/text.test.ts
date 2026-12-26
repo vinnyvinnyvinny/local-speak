@@ -32,6 +32,10 @@ describe('splitText', () => {
     expect(splitText('One two. Three four. Five six.', 4, words)).toEqual(['One two. Three four.', 'Five six.']);
   });
 
+  it('can join sentences less than it splits them', () => {
+    expect(splitText('One two. Three four five six seven. Eight.', 5, words, 2)).toEqual(['One two.', 'Three four five six seven.', 'Eight.']);
+  });
+
   it('does not end a sentence at an abbreviation or initial', () => {
     expect(splitText('Dr. Smith met J. Jones. They left.', 5, words)).toEqual(['Dr. Smith met J. Jones.', 'They left.']);
   });

@@ -1,6 +1,8 @@
+import multipart from '@fastify/multipart';
 import { Mutex } from 'async-mutex';
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { existsSync, readFileSync } from 'fs';
+import { join } from 'path';
 import type { Readable } from 'stream';
 import { refusalReason } from './access.js';
 import { loadConfig, type Config } from './config.js';
@@ -14,11 +16,13 @@ import { OPENAI_PCM_RATE, fromOpenAi, openAiModels, toOpenAiError } from './open
 import { SpeechProcess, type SpeakRequest, type Speech } from './speech-process.js';
 import { isSpeakable } from './text.js';
 import { UI_HTML } from './ui.js';
+import { CONSENT, RECORDING, VoiceStore, type AddedVoice, type Consent } from './voices.js';
 import { durationMs } from './wav.js';
 
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8')) as { version: string };
 
 const SLOW_REQUEST_MS = 10_000;
+const MAX_RECORDING_BYTES = 50 * 1024 * 1024;
 const SHUTDOWN_LIMIT_MS = 25_000;
 
 /** The client went away, so there is no one to answer. */
@@ -38,14 +42,21 @@ function errorMessage(err: unknown): string {
   return err.cause instanceof Error ? `${err.message} (${err.cause.message})` : err.message;
 }
 
-/** The voice used when a request names none. SPEAK_VOICE belongs to the default model. */
-function defaultVoice(model: KnownModel, config: Config): string {
+/** The voice used when a request names none, if there is one. SPEAK_VOICE belongs to the default model. */
+function defaultVoice(model: KnownModel, config: Config): string | null {
   return (model.name === config.model ? config.voice : null) ?? model.default_voice;
 }
 
-function describeVoice(voice: Voice, model: KnownModel, config: Config) {
-  const { file: _, ...details } = voice;
-  return { ...details, model: model.name, default: voice.id === defaultVoice(model, config) };
+/** How GET /voices describes a voice. Added ones appear under every model that can speak in them. */
+function describeVoice(voice: Voice | AddedVoice, model: KnownModel, config: Config) {
+  const common = { id: voice.id, name: voice.name, model: model.name, default: voice.id === defaultVoice(model, config) };
+  if ('file' in voice) {
+    const { file: _, ...details } = voice;
+    return { ...details, ...common, added: false };
+  }
+  return {
+    ...common, languages: model.languages, locale: null, gender: null, description: `Added on ${voice.added_at.slice(0, 10)}.`, added: true,
+  };
 }
 
 function modelForRequest(name: string): KnownModel {
@@ -56,7 +67,10 @@ function modelForRequest(name: string): KnownModel {
   return model;
 }
 
-function parseSpeakRequest(body: unknown, config: Config) {
+const cloningIsOff = () => new RequestError(403, 'cloning_disabled',
+  'Voice cloning is turned off. To turn it on, set SPEAK_CLONING=true and restart the service.');
+
+async function parseSpeakRequest(body: unknown, config: Config, voices: VoiceStore) {
   const fields = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
   const optionalText = (name: string): string | undefined => {
     const value = fields[name];
@@ -73,8 +87,14 @@ function parseSpeakRequest(body: unknown, config: Config) {
   if (!isSpeakable(text)) throw new RequestError(400, 'nothing_to_say', 'The text must contain at least one letter or number');
 
   const model = modelForRequest(optionalText('model') ?? config.model);
+  if (model.clones && !config.cloning) throw cloningIsOff();
   const voiceId = optionalText('voice') ?? defaultVoice(model, config);
-  const voice = voiceById(model, voiceId);
+  if (voiceId === null) {
+    throw new RequestError(400, 'voice_required',
+      `${model.name} has no voices of its own. Add one with POST /voices, then put its id in the voice field.`);
+  }
+  const added = model.clones ? await voices.get(voiceId.toLowerCase()) : null;
+  const voice = added ?? voiceById(model, voiceId);
   if (!voice) {
     throw new RequestError(400, 'unknown_voice',
       `Unknown voice for ${model.name}: ${voiceId}. Use GET /voices to list available voices.`);
@@ -95,7 +115,8 @@ function parseSpeakRequest(body: unknown, config: Config) {
   if (stream && !STREAMING_FORMATS.includes(format)) {
     throw new RequestError(400, 'unsupported_format', `${format} cannot be streamed. Set format to one of: ${STREAMING_FORMATS.join(', ')}`);
   }
-  return { text, model, voice, language, format, stream };
+  const recording = added && join(voices.folder(added), RECORDING);
+  return { text, model, voice: voice.id, recording, language, format, stream };
 }
 
 export function buildServer(config: Config, speech = new SpeechProcess()): FastifyInstance {
@@ -104,6 +125,9 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
     // Room for the longest text with every character escaped, such as \u00e9.
     bodyLimit: Math.max(1024 * 1024, config.maxChars * 6 + 64 * 1024),
   });
+
+  server.register(multipart, { limits: { fileSize: MAX_RECORDING_BYTES, files: 1, fields: 10 } });
+  const voices = new VoiceStore(config.voicesDir);
 
   // One job at a time: a second one would only slow both down.
   const speaking = new Mutex();
@@ -131,14 +155,15 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
   interface Job {
     text: string;
     model: KnownModel;
-    voice: Voice;
+    voice: string;
+    recording: string | null;
     language: string;
     signal: AbortSignal;
     onAudio?: SpeakRequest['onAudio'];
   }
 
   /** Waits for earlier jobs, then speaks. */
-  async function speakInTurn({ text, model, voice, language, signal, onAudio }: Job): Promise<Speech> {
+  async function speakInTurn({ text, model, voice, recording, language, signal, onAudio }: Job): Promise<Speech> {
     waiting++;
     const release = await speaking.acquire();
     waiting--;
@@ -152,7 +177,8 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
       return await speech.speak({
         text,
         model: model.name,
-        voice: voice.id,
+        voice,
+        recording,
         language,
         cacheDir: config.cacheDir,
         options: { threads: config.threads, supertonicSteps: config.supertonicSteps },
@@ -241,6 +267,8 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
   server.get('/models', async () => ({
     default: config.model,
     max_chars: config.maxChars,
+    cloning: config.cloning,
+    consent: CONSENT,
     models: KNOWN_MODELS.map(m => ({
       name: m.name,
       size_mb: sizeMb(m),
@@ -248,7 +276,10 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
       voices: m.voices.length,
       licence: m.licence,
       licence_url: m.licence_url,
+      credit: m.credit,
       restrictions: m.restrictions,
+      terms_url: m.terms_url,
+      clones: m.clones,
       source: `https://huggingface.co/${m.repo}`,
       downloaded: isModelDownloaded(m, config.cacheDir),
       downloading: downloading.has(m.name),
@@ -261,8 +292,41 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
     // A parameter given twice arrives as a list; use the last, as if it replaced the others.
     const name = [(request.query as Record<string, string | string[]>)['model'] ?? []].flat().at(-1);
     const models = name ? [modelForRequest(name)] : KNOWN_MODELS;
-    return { voices: models.flatMap(m => m.voices.map(v => describeVoice(v, m, config))) };
+    const added = config.cloning ? await voices.list() : [];
+    return { voices: models.flatMap(m => [...m.voices, ...(m.clones ? added : [])].map(v => describeVoice(v, m, config))) };
   });
+
+  server.post('/voices', async (request, reply) => {
+    if (!config.cloning) throw cloningIsOff();
+    if (!request.isMultipart()) {
+      throw new RequestError(400, 'invalid_request', 'Send the name, consent and recording as multipart form data');
+    }
+    const fields: Record<string, unknown> = {};
+    let recording: Buffer | undefined;
+    for await (const part of request.parts()) {
+      if (part.type === 'file') recording = await part.toBuffer();
+      else fields[part.fieldname] = part.value;
+    }
+    const { name, consent } = fields;
+    if (typeof consent !== 'string' || !Object.hasOwn(CONSENT, consent)) {
+      throw new RequestError(400, 'consent_required', 'Only copy a voice with its owner\'s consent. '
+        + `Set consent to ${Object.entries(CONSENT).map(([value, meaning]) => `"${value}" (${meaning})`).join(' or ')}`);
+    }
+    if (typeof name !== 'string') throw new RequestError(400, 'invalid_name', 'Give the voice a name');
+    if (!recording?.length) throw new RequestError(400, 'missing_recording', 'Send a recording of the voice');
+    if (!await canEncode('mp3')) throw new RequestError(503, 'ffmpeg_missing', 'Reading a recording needs ffmpeg, which is not installed');
+    return reply.status(201).send(await voices.add(name, consent as Consent, recording));
+  });
+
+  // Allowed even when cloning is off, so that people can always remove their voice.
+  server.delete('/voices/:id', async request => speaking.runExclusive(async () => {
+    const voice = await voices.get((request.params as { id: string }).id);
+    if (!voice) throw new RequestError(404, 'unknown_voice', 'There is no added voice with this id');
+    // The model may still have the voice in memory.
+    if (modelByName(speech.loadedModel() ?? '')?.clones) await speech.unload();
+    await voices.remove(voice);
+    return { status: 'deleted', voice: voice.id };
+  }));
 
   // Pulling a model that is already there checks it, and replaces any damaged files.
   server.post('/models/:name/pull', async (request, reply) => {
@@ -296,7 +360,7 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
 
   /** Raw audio is converted to `pcmRate`, if given. Otherwise it has the model's own rate. */
   async function answerWithSpeech(reply: FastifyReply, body: unknown, pcmRate?: number): Promise<FastifyReply> {
-    const { text, model, voice, language, format, stream } = parseSpeakRequest(body, config);
+    const { text, model, voice, recording, language, format, stream } = await parseSpeakRequest(body, config, voices);
     // Checked first, as finding out after speaking would waste all that work.
     if (!await canEncode(format, format === 'pcm' && pcmRate !== undefined && pcmRate !== model.sample_rate)) {
       throw new RequestError(503, 'ffmpeg_missing', `Making ${format} files needs ffmpeg, which is not installed. Install it, or use wav.`);
@@ -307,8 +371,8 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
       if (!reply.raw.writableFinished) gone.abort(new ClientGoneError('The client went away'));
     });
 
-    const job = { text, model, voice, language, signal: gone.signal };
-    reply.header('X-Speak-Model', model.name).header('X-Speak-Voice', voice.id);
+    const job = { text, model, voice, recording, language, signal: gone.signal };
+    reply.header('X-Speak-Model', model.name).header('X-Speak-Voice', voice);
     try {
       if (stream) {
         const { output, sampleRate } = await speakAsStream(job, format, format === 'pcm' ? pcmRate : undefined);

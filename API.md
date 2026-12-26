@@ -32,19 +32,24 @@ Every error is JSON, with a message for people in `error` and a fixed name for p
 | `400` | `nothing_to_say` | The text has no letters or numbers |
 | `400` | `text_too_long` | Over `SPEAK_MAX_CHARS` characters |
 | `400` | `invalid_parameter` | A field has the wrong type |
+| `400` | `voice_required` | The model only speaks in voices you add, and the request names none |
+| `400` | `consent_required`, `invalid_name`, `missing_recording`, `invalid_recording`, `recording_too_short`, `recording_too_quiet` | From `POST /voices`. The message says what to change |
 | `400` | `unknown_model`, `unknown_voice` | Not a name or id from `GET /models` or `GET /voices` |
 | `400` | `unsupported_language` | The model doesn't speak it. The message lists those it does |
 | `400` | `unsupported_format` | Not a known format, or one that can't be streamed |
 | `4xx` | `invalid_request` | The body is not JSON, is too large, or similar |
 | `400` | `unsupported_speed` | From `/v1/audio/speech`: the speed can't be changed |
+| `403` | `cloning_disabled` | Copying voices is off. Set `SPEAK_CLONING=true` to turn it on |
 | `403` | `forbidden` | Refused `Host` or `Origin` |
 | `404` | `unknown_model`, `model_not_downloaded` | From the `/models/:name` addresses, and `/v1/audio/speech` for an unknown model |
 | `404` | `not_found` | No such address |
+| `404` | `unknown_voice` | From `DELETE /voices/:id` |
+| `409` | `voice_exists` | The name is taken |
 | `409` | `download_in_progress` | The model is still downloading |
 | `500` | `speech_failed` | The model failed. If it keeps happening, pull it again |
 | `500` | `internal_error` | Something else went wrong |
 | `503` | `model_not_downloaded` | From `/speak`: pull the model first |
-| `503` | `ffmpeg_missing` | MP3 and Opus need ffmpeg. The Docker image includes it |
+| `503` | `ffmpeg_missing` | MP3, Opus and reading a recording need ffmpeg. The Docker image includes it |
 
 ---
 
@@ -175,13 +180,50 @@ Lists voices. `?model=phonon-31m` limits it to one model.
       "gender": "male",
       "description": "Efficient and firm, sincere in attention, with tidy articulation that holds up at phone bandwidth.",
       "model": "phonon-31m",
-      "default": true
+      "default": true,
+      "added": false
     }
   ]
 }
 ```
 
 `locale` is the accent, or `null` if it has no particular one. `gender` is `null` for character voices. `default` marks the voice each model uses when a request names none.
+
+`added` marks voices people have added. Each is listed once for every model that can speak in it, and only while `SPEAK_CLONING` is on.
+
+---
+
+### POST /voices
+
+Copies a voice from a recording, for the `pocket-tts` models. Needs `SPEAK_CLONING=true`. Send it as multipart form data:
+
+```bash
+curl http://localhost:9879/voices -F name=Anna -F consent=mine -F recording=@anna.m4a
+```
+
+| Field | Notes |
+|-------|-------|
+| `name` | Up to 60 characters. The `id` is made from it |
+| `consent` | `mine` (this is my own voice) or `permission` (the speaker has explicitly agreed to have their voice copied and used here). Kept with the voice |
+| `recording` | An audio file of at least 5 seconds and up to 50 MB, in any common format. Only the first 15 seconds are used |
+
+Response `201`:
+
+```json
+{ "id": "anna", "name": "Anna", "added_at": "2026-12-26T12:00:00.000Z", "consent": "mine" }
+```
+
+The first request with a new voice takes a few seconds longer, while the model listens to the recording.
+
+---
+
+### DELETE /voices/:id
+
+Deletes an added voice, its recording, and everything learned from it. Works even when `SPEAK_CLONING` is off.
+
+```json
+{ "status": "deleted", "voice": "anna" }
+```
 
 ---
 
@@ -191,6 +233,8 @@ Lists voices. `?model=phonon-31m` limits it to one model.
 {
   "default": "phonon-31m",
   "max_chars": 10000,
+  "cloning": false,
+  "consent": { "mine": "This is my own voice.", "permission": "The speaker has explicitly agreed to have their voice copied and used here." },
   "models": [
     {
       "name": "phonon-31m",
@@ -199,7 +243,10 @@ Lists voices. `?model=phonon-31m` limits it to one model.
       "voices": 42,
       "licence": "Apache-2.0",
       "licence_url": "https://www.apache.org/licenses/LICENSE-2.0",
+      "credit": "Gradium, converted by the ONNX community",
       "restrictions": null,
+      "terms_url": null,
+      "clones": false,
       "source": "https://huggingface.co/onnx-community/phonon-31m-en-ONNX",
       "downloaded": true,
       "downloading": false,
@@ -210,7 +257,7 @@ Lists voices. `?model=phonon-31m` limits it to one model.
 }
 ```
 
-`restrictions` is a summary to show people before they download the model, or `null` if its licence doesn't limit how it is used. `loaded` says whether it is in memory.
+`restrictions` is a summary to show people before they download the model, or `null` if there are no limits on how it is used, and `terms_url` has them in full. `clones` says whether the model speaks in voices that people add. `cloning` says whether that is turned on, and `consent` lists what `POST /voices` accepts. `loaded` says whether it is in memory.
 
 ---
 
@@ -253,7 +300,7 @@ Frees the model's memory now, after the current request. The next request loads 
 ### GET /health
 
 ```json
-{ "status": "ok", "version": "1.1.0", "loaded_model": null }
+{ "status": "ok", "version": "1.2.0", "loaded_model": null }
 ```
 
 `loaded_model` is `null` until the first request, and again after `SPEAK_MODEL_TTL` idle seconds.

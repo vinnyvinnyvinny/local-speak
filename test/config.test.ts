@@ -4,7 +4,7 @@ import { join } from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultThreads, loadConfig } from '../src/config.js';
 
-const NAMES = ['PORT', 'HOST', 'ALLOWED_HOSTS', 'SPEAK_MODEL', 'SPEAK_VOICE', 'SPEAK_MODEL_TTL', 'SPEAK_MAX_CHARS', 'SPEAK_CACHE_DIR', 'SPEAK_THREADS', 'SPEAK_SUPERTONIC_STEPS'];
+const NAMES = ['PORT', 'HOST', 'ALLOWED_HOSTS', 'SPEAK_MODEL', 'SPEAK_VOICE', 'SPEAK_MODEL_TTL', 'SPEAK_MAX_CHARS', 'SPEAK_CACHE_DIR', 'SPEAK_THREADS', 'SPEAK_SUPERTONIC_STEPS', 'SPEAK_CLONING', 'SPEAK_VOICES_DIR'];
 let dir: string;
 
 beforeEach(() => {
@@ -26,7 +26,7 @@ describe('loadConfig', () => {
     vi.stubEnv('SPEAK_THREADS', '12');
     vi.stubEnv('ALLOWED_HOSTS', ' a.lan, b.lan,');
     expect(await loadConfig()).toMatchObject({
-      port: 2222, modelTtl: 5, host: '127.0.0.1', model: 'phonon-31m', voice: 'easton', threads: 12, supertonicSteps: 5, maxChars: 10_000, allowedHosts: ['a.lan', 'b.lan'],
+      port: 2222, modelTtl: 5, host: '127.0.0.1', model: 'phonon-31m', voice: 'easton', threads: 12, supertonicSteps: 5, cloning: false, maxChars: 10_000, allowedHosts: ['a.lan', 'b.lan'],
     });
   });
 
@@ -35,11 +35,17 @@ describe('loadConfig', () => {
     expect(await loadConfig()).toMatchObject({ port: 1111, modelTtl: 5, voice: null });
   });
 
-  it.each([['PORT', '99999'], ['SPEAK_MODEL_TTL', '5m'], ['SPEAK_MODEL_TTL', '-2'], ['SPEAK_MAX_CHARS', '0'], ['SPEAK_THREADS', '0'], ['SPEAK_SUPERTONIC_STEPS', '2.5'], ['SPEAK_MODEL', 'huge'], ['SPEAK_VOICE', 'nobody']])(
+  it.each([['PORT', '99999'], ['SPEAK_MODEL_TTL', '5m'], ['SPEAK_MODEL_TTL', '-2'], ['SPEAK_MAX_CHARS', '0'], ['SPEAK_THREADS', '0'], ['SPEAK_CLONING', 'yes'], ['SPEAK_SUPERTONIC_STEPS', '2.5'], ['SPEAK_MODEL', 'huge'], ['SPEAK_VOICE', 'nobody']])(
     'refuses %s=%s, naming it', async (name, value) => {
       vi.stubEnv(name, value);
       await expect(loadConfig()).rejects.toThrow(new RegExp(`${name}.*"${value}"`));
     });
+});
+
+it('accepts an added voice as the default for a model that copies voices', async () => {
+  vi.stubEnv('SPEAK_MODEL', 'pocket-tts-en');
+  vi.stubEnv('SPEAK_VOICE', 'Anna');
+  expect(await loadConfig()).toMatchObject({ model: 'pocket-tts-en', voice: 'anna' });
 });
 
 describe('defaultThreads', () => {

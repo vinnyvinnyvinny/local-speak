@@ -6,9 +6,10 @@ import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Config } from '../src/config.js';
 import { downloadModel } from '../src/download.js';
-import { DEFAULT_MODEL as MODEL, allFiles, isModelDownloaded, modelByName, modelDir } from '../src/models.js';
+import { DEFAULT_MODEL as MODEL, KNOWN_MODELS, allFiles, isModelDownloaded, modelByName, modelDir } from '../src/models.js';
 import { canEncode, encode } from '../src/formats.js';
 import { buildServer } from '../src/server.js';
+import { toPcm16, toWav } from '../src/wav.js';
 import type { SpeakRequest, Speech, SpeechProcess } from '../src/speech-process.js';
 
 vi.mock('../src/download.js', async original => ({
@@ -54,8 +55,9 @@ beforeEach(() => {
   });
   vi.mocked(downloadModel).mockReset().mockImplementation(async () => installModel());
   config = {
-    port: 0, host: '127.0.0.1', model: MODEL.name, voice: null, modelTtl: 300, maxChars: 100, threads: 3, supertonicSteps: 7, allowedHosts: [],
+    port: 0, host: '127.0.0.1', model: MODEL.name, voice: null, modelTtl: 300, maxChars: 100, threads: 3, supertonicSteps: 7, cloning: true, allowedHosts: [],
     cacheDir: mkdtempSync(join(tmpdir(), 'speak-server-')),
+    voicesDir: mkdtempSync(join(tmpdir(), 'speak-server-voices-')),
   };
   const speech = { speak, loadedModel: () => loaded, unload: async () => { loaded = null; } };
   server = buildServer(config, speech as unknown as SpeechProcess);
@@ -63,6 +65,7 @@ beforeEach(() => {
 afterEach(async () => {
   await server.close();
   rmSync(config.cacheDir, { recursive: true });
+  rmSync(config.voicesDir, { recursive: true });
   vi.restoreAllMocks();
 });
 
@@ -242,7 +245,7 @@ describe('OpenAI-compatible addresses', () => {
 
   it('lists the models', async () => {
     const { object, data } = (await server.inject('/v1/models')).json();
-    expect([object, data.map((m: { id: string }) => m.id)]).toEqual(['list', ['phonon-31m', 'supertonic-3']]);
+    expect([object, data.map((m: { id: string }) => m.id)]).toEqual(['list', KNOWN_MODELS.map(m => m.name)]);
     expect((await server.inject('/v1/other')).json().error.code).toBe('not_found');
   });
 
@@ -296,6 +299,80 @@ describe('models', () => {
   });
 });
 
+describe('added voices', () => {
+  const pocket = modelByName('pocket-tts-en')!;
+  const recording = toWav([toPcm16(Float32Array.from({ length: 6 * 24_000 }, (_, i) => Math.sin(i / 20) / 3))], 24_000);
+  const add = async (fields: Record<string, string>, audio: Buffer | null = recording) => {
+    const form = new FormData();
+    for (const [name, value] of Object.entries(fields)) form.append(name, value);
+    if (audio) form.append('recording', new Blob([audio]), 'me.wav');
+    const encoded = new Response(form);
+    return server.inject({
+      method: 'POST', url: '/voices', payload: Buffer.from(await encoded.arrayBuffer()), headers: { 'content-type': encoded.headers.get('content-type')! },
+    });
+  };
+  const added = async () => (await server.inject('/voices')).json().voices.filter((v: { added: boolean }) => v.added);
+
+  it('can be added, spoken with, listed and deleted', async () => {
+    installModel(pocket);
+    const res = await add({ name: 'Anna', consent: 'mine' });
+    expect([res.statusCode, res.json()]).toEqual([201, { id: 'anna', name: 'Anna', consent: 'mine', added_at: expect.any(String) }]);
+    expect((await added()).map((v: { model: string }) => v.model)).toEqual(KNOWN_MODELS.filter(m => m.clones).map(m => m.name));
+
+    expect((await say({ text: 'Hello', model: pocket.name, voice: 'Anna' })).headers['x-speak-voice']).toBe('anna');
+    expect(speak.mock.calls[0][0].recording).toBe(join(config.voicesDir, 'anna', 'recording.wav'));
+    expect((await say({ text: 'Hello', voice: 'anna' })).json().code).toBe('unknown_voice'); // another model
+    const openAi = await server.inject({ method: 'POST', url: '/v1/audio/speech', payload: { input: 'Hello', model: pocket.name, voice: 'anna', response_format: 'wav' } });
+    expect(speak.mock.calls[1][0].voice).toBe('anna');
+    expect(openAi.statusCode).toBe(200);
+
+    config.cloning = false; // people can still remove their voice
+    expect((await server.inject({ method: 'DELETE', url: '/voices/anna' })).json()).toEqual({ status: 'deleted', voice: 'anna' });
+    expect(loaded).toBeNull(); // nor is it left in memory
+    expect((await server.inject({ method: 'DELETE', url: '/voices/anna' })).json().code).toBe('unknown_voice');
+    expect((await server.inject({ method: 'DELETE', url: '/voices/hugh' })).json().code).toBe('unknown_voice');
+  });
+
+  it.each<[string, Record<string, string>, Buffer | null, string]>([
+    ['no consent', { name: 'Anna' }, recording, 'consent_required'],
+    ['vague consent', { name: 'Anna', consent: 'true' }, recording, 'consent_required'],
+    ['no name', { consent: 'mine' }, recording, 'invalid_name'],
+    ['no recording', { name: 'Anna', consent: 'mine' }, null, 'missing_recording'],
+  ])('refuses %s', async (_name, fields, audio, code) => {
+    const res = await add(fields, audio);
+    expect([res.statusCode, res.json().code]).toEqual([400, code]);
+    expect(await added()).toEqual([]);
+  });
+
+  it('are off unless turned on', async () => {
+    await add({ name: 'Anna', consent: 'mine' });
+    config.cloning = false;
+    installModel(pocket);
+    for (const res of [await add({ name: 'Ben', consent: 'mine' }), await say({ text: 'Hello', model: pocket.name, voice: 'anna' })]) {
+      expect([res.statusCode, res.json().code]).toEqual([403, 'cloning_disabled']);
+    }
+    expect(await added()).toEqual([]);
+  });
+
+  it('are needed by a model that has none of its own', async () => {
+    const res = await say({ text: 'Hello', model: pocket.name });
+    expect([res.statusCode, res.json().code]).toEqual([400, 'voice_required']);
+  });
+
+  it('are never named in the log', async () => {
+    await add({ name: SECRET, consent: 'mine' });
+    await add({ name: SECRET, consent: 'no' });
+    await server.inject({ method: 'DELETE', url: `/voices/${SECRET}` });
+    expect(logged.join('\n')).not.toContain(SECRET);
+  });
+
+  it('keep models in the same repo apart', () => {
+    const folders = KNOWN_MODELS.map(m => modelDir(m, '/cache'));
+    expect(new Set(folders).size).toBe(folders.length);
+    expect(folders.some(a => folders.some(b => b.startsWith(`${a}/`)))).toBe(false);
+  });
+});
+
 describe('GET /voices', () => {
   const voices = async (query = '') => (await server.inject(`/voices${query}`)).json().voices;
 
@@ -303,7 +380,7 @@ describe('GET /voices', () => {
     const all = await voices();
     expect(all).toHaveLength(52);
     expect(all.find((v: { id: string }) => v.id === 'hugh')).toEqual({
-      id: 'hugh', name: 'Hugh', model: 'phonon-31m', languages: ['en'], locale: 'en-GB', gender: 'male', description: expect.any(String), default: false,
+      id: 'hugh', name: 'Hugh', model: 'phonon-31m', languages: ['en'], locale: 'en-GB', gender: 'male', description: expect.any(String), default: false, added: false,
     });
     const defaults = async () => (await voices()).filter((v: { default: boolean }) => v.default).map((v: { id: string }) => v.id);
     expect(await defaults()).toEqual(['edwin', 'f1']);

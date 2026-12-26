@@ -21,7 +21,7 @@ it('takes this service\'s own models, voices and languages too', () => {
 });
 
 it('has a real voice for each of OpenAI\'s, in every model', () => {
-  for (const model of KNOWN_MODELS) {
+  for (const model of KNOWN_MODELS.filter(m => !m.clones)) {
     for (const voice of NAMES) {
       expect(voiceById(model, from({ input: 'Hello', model: model.name, voice }).voice as string), `${model.name} ${voice}`).toBeDefined();
     }

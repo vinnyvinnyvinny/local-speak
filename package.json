@@ -1,6 +1,6 @@
 {
   "name": "@vinnyvinnyvinny/local-speak",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Local text-to-speech service — open-source voice models via ONNX",
   "private": true,
   "license": "MIT",
@@ -26,6 +26,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@fastify/multipart": "^9.4.0",
     "@huggingface/tokenizers": "^0.2.0",
     "async-mutex": "^0.5.0",
     "commander": "^12.1.0",

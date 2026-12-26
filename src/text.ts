@@ -71,8 +71,9 @@ function pack(pieces: string[], limit: number, lengthOf: (text: string) => numbe
  * Splits text into passages for a model that speaks best a sentence or two at a time.
  * Sentences stay whole unless they are over twice the target length. Those are split at commas
  * and similar, or failing that between words or even characters, so no passage is ever longer.
+ * Short sentences are joined up to `joinTo`.
  */
-export function splitText(text: string, target: number, lengthOf: (text: string) => number): string[] {
+export function splitText(text: string, target: number, lengthOf: (text: string) => number, joinTo = target): string[] {
   const max = target * 2;
   const breakUp = (piece: string, separators: RegExp[]): string[] => {
     if (lengthOf(piece) <= max) return [piece];
@@ -83,6 +84,6 @@ export function splitText(text: string, target: number, lengthOf: (text: string)
     const middle = Math.ceil(letters.length / 2);
     return [letters.slice(0, middle), letters.slice(middle)].flatMap(half => breakUp(half.join(''), []));
   };
-  return pack(sentences(text).flatMap(s => breakUp(s, [/(?<=[,;:،])\s+|(?<=[、，；：])/, /\s+/])), target, lengthOf)
+  return pack(sentences(text).flatMap(s => breakUp(s, [/(?<=[,;:،])\s+|(?<=[、，；：])/, /\s+/])), joinTo, lengthOf)
     .filter(isSpeakable);
 }

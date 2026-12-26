@@ -3,13 +3,14 @@ name: local-speak
 services:
   local-speak:
     # Pinned on purpose, so updating is a choice. See "Updating" in the README.
-    image: ghcr.io/vinnyvinnyvinny/local-speak:1.1.0
+    image: ghcr.io/vinnyvinnyvinny/local-speak:1.2.0
     ports:
       # Only this machine can connect, unless BIND_ADDRESS is changed.
       # PORT in .env changes the host port; the container always uses 9879.
       - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-9879}:9879"
     volumes:
       - models:/data/models
+      - voices:/data/voices
     environment:
       - SPEAK_MODEL=${SPEAK_MODEL:-}
       - SPEAK_VOICE=${SPEAK_VOICE:-}
@@ -17,16 +18,19 @@ services:
       - SPEAK_MAX_CHARS=${SPEAK_MAX_CHARS:-}
       - SPEAK_THREADS=${SPEAK_THREADS:-}
       - SPEAK_SUPERTONIC_STEPS=${SPEAK_SUPERTONIC_STEPS:-}
+      - SPEAK_CLONING=${SPEAK_CLONING:-}
       - ALLOWED_HOSTS=${ALLOWED_HOSTS:-}
-    # A safety net: either model normally stays under half of this.
-    mem_limit: ${SPEAK_MEMORY_LIMIT:-2g}
-    memswap_limit: ${SPEAK_MEMORY_LIMIT:-2g}
+    # A safety net. Learning a new voice briefly needs the most, about 2 GB.
+    mem_limit: ${SPEAK_MEMORY_LIMIT:-3g}
+    memswap_limit: ${SPEAK_MEMORY_LIMIT:-3g}
     # Time to finish active requests before being killed.
     stop_grace_period: 30s
     restart: unless-stopped
 
 volumes:
   models:
+  # Recordings of the voices people have added.
+  voices:
 
 # A fixed name, so other containers can join and call http://local-speak:9879.
 networks:

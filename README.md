@@ -3,7 +3,7 @@
 An HTTP API that turns text into speech on your own machine, using open-source voice models. No cloud calls and no GPU needed. The network is used only to download a model.
 
 **Port:** 9879  
-**Models:** [Phonon 31m](https://huggingface.co/onnx-community/phonon-31m-en-ONNX) (default; English, 42 voices) and [Supertonic 3](https://huggingface.co/supertone-oss-archive/supertonic-3) (31 languages, 10 voices)  
+**Models:** [Phonon 31m](https://huggingface.co/onnx-community/phonon-31m-en-ONNX) (default; English, 42 voices) and [Supertonic 3](https://huggingface.co/supertone-oss-archive/supertonic-3) (31 languages, 10 voices), and [Pocket TTS](https://huggingface.co/KevinAHM/pocket-tts-onnx) (6 languages, in voices you copy)  
 **Requires:** Docker
 
 ---
@@ -15,7 +15,7 @@ An HTTP API that turns text into speech on your own machine, using open-source v
 In a new folder:
 
 ```bash
-curl -fO https://raw.githubusercontent.com/vinnyvinnyvinny/local-speak/v1.1.0/docker-compose.yml
+curl -fO https://raw.githubusercontent.com/vinnyvinnyvinny/local-speak/v1.2.0/docker-compose.yml
 docker compose up -d
 ```
 
@@ -70,6 +70,43 @@ Supertonic's authors no longer maintain it. It misreads some long numbers, so th
 
 On a laptop-class processor with two cores (Intel i3-10110U), both models speak about three times faster than real time.
 
+### Copying a voice
+
+The `pocket-tts` models speak in a voice copied from a short recording. **Only copy a voice with its owner's consent.** The service asks you to confirm this for every voice.
+
+1. Set `SPEAK_CLONING=true` in `.env` and run `docker compose up -d`. It is off by default because there is no login: anyone who can reach the service can add voices and speak with them.
+2. Download a model, such as `pocket-tts-en`, in the browser page or with `speak pull`.
+3. Add a voice in the browser page under **Your voices**, or run:
+
+   ```bash
+   curl http://localhost:9879/voices -F name=Anna -F consent=mine -F recording=@anna.m4a
+   ```
+
+   `consent` is `mine` for your own voice, or `permission` if the speaker has explicitly agreed to have their voice copied and used here.
+4. Speak with it:
+
+   ```bash
+   curl http://localhost:9879/speak \
+     -H 'Content-Type: application/json' \
+     -d '{"text": "Your report is ready.", "model": "pocket-tts-en", "voice": "anna", "format": "mp3"}' \
+     -o anna.mp3
+   ```
+
+Use 10 to 15 seconds of clear speech (the rest is ignored) with little background noise, in the language you want it to speak. The result resembles the speaker, but isn't a perfect copy.
+
+| Language | Models | Download |
+|---|---|---|
+| English | `pocket-tts-en` | 165 MB |
+| French | `pocket-tts-fr` (large) | 394 MB |
+| German, Italian, Portuguese, Spanish | `pocket-tts-de`, `-it`, `-pt`, `-es` | 165 MB each |
+| The same, more accurate | `pocket-tts-de-large`, `-it-large`, `-pt-large`, `-es-large` | 394 MB each |
+
+On the i3 above, the small models speak about twice as fast as real time, but the large ones are slower than real time, so they need a faster processor to play as they speak. Small Spanish sometimes gets a word wrong, so use the large one if you can.
+
+Recordings stay on the computer running the service, in a folder only it can read. Deleting a voice deletes its recording and everything learned from it.
+
+Pocket TTS is made by [Kyutai](https://huggingface.co/kyutai/pocket-tts) and licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), so credit them if you share the models or build on them. They forbid any illegal, harmful or deceptive use, including copying or impersonating a voice without the speaker's explicit and lawful consent, and presenting generated speech as a genuine recording. [Read their terms](https://huggingface.co/kyutai/pocket-tts) before using it.
+
 ---
 
 ## API overview
@@ -80,6 +117,8 @@ On a laptop-class processor with two cores (Intel i3-10110U), both models speak 
 | `/speak` | POST | Turn text into an audio file |
 | `/v1/audio/speech` | POST | The same, for apps written for OpenAI. See [below](#apps-written-for-openai) |
 | `/voices` | GET | Voices, with accent, gender and description |
+| `/voices` | POST | Copy a voice from a recording |
+| `/voices/:id` | DELETE | Delete an added voice and its recording |
 | `/models` | GET | Models, with size, licence and download state |
 | `/models/:name/pull` | POST | Download or repair a model |
 | `/models/:name` | DELETE | Remove a downloaded model |
@@ -132,7 +171,9 @@ Copy `.env.example` to `.env` and edit as needed, then run `docker compose up -d
 | `SPEAK_THREADS` | half of those available, from 2 to 4 | Processor threads to speak with. See [Speed and quality](#speed-and-quality) |
 | `SPEAK_SUPERTONIC_STEPS` | `5` | Supertonic's quality. More steps are slower, but can sound better |
 | `SPEAK_CACHE_DIR` | `~/.local-speak/models` | Where models are kept; without Docker only |
-| `SPEAK_MEMORY_LIMIT` | `2g` | Memory limit, with Docker |
+| `SPEAK_CLONING` | `false` | Whether people can copy voices. See [Copying a voice](#copying-a-voice) |
+| `SPEAK_VOICES_DIR` | `~/.local-speak/voices` | Where recordings of added voices are kept; without Docker only |
+| `SPEAK_MEMORY_LIMIT` | `3g` | Memory limit, with Docker |
 
 ### Speed and quality
 
@@ -148,10 +189,10 @@ The defaults suit a small computer. On a faster one, try:
 ```bash
 docker compose ps        # is it healthy?
 docker compose logs -t   # errors, refused requests, and requests over 10 seconds
-docker compose down      # stop; the models are kept
+docker compose down      # stop; the models and voices are kept
 ```
 
-The text you send is never logged, and ONNX Runtime's usage reports to Microsoft are turned off. Stopping waits up to 25 seconds for active requests to finish.
+The text you send and the names of added voices are never logged, and ONNX Runtime's usage reports to Microsoft are turned off. Stopping waits up to 25 seconds for active requests to finish.
 
 ## Updating
 
@@ -183,13 +224,13 @@ A host firewall such as `ufw` may also need to allow containers to reach the por
 
 ### From another device
 
-Set `BIND_ADDRESS=0.0.0.0` and leave `COMPOSE_FILE` commented out, as that address already covers the bridge. Anyone on your network can then use the service and delete models. To connect by name rather than IP address, add the name to `ALLOWED_HOSTS`.
+Set `BIND_ADDRESS=0.0.0.0` and leave `COMPOSE_FILE` commented out, as that address already covers the bridge. Anyone on your network can then use the service and delete models. If `SPEAK_CLONING` is on, they can also add voices, and speak with and delete everyone's. To connect by name rather than IP address, add the name to `ALLOWED_HOSTS`.
 
 ---
 
 ## Without Docker
 
-Needs Node.js 24 and pnpm 11. MP3 and Opus also need [ffmpeg](https://ffmpeg.org) to be installed.
+Needs Node.js 24 and pnpm 11. MP3, Opus and copying voices also need [ffmpeg](https://ffmpeg.org) to be installed.
 
 ```bash
 pnpm install
@@ -232,7 +273,7 @@ To check an image, including whether its speech can be understood:
 scripts/smoke-test.sh local-speak:dev
 ```
 
-This downloads about 1.1 GB of models, and needs `jq`.
+This downloads about 1.3 GB of models, and needs `jq`.
 
 ### Releasing
 
@@ -245,4 +286,4 @@ GitHub then tests the image on Intel/AMD and ARM, and publishes it only if both 
 
 ## Licence
 
-[MIT](LICENSE). Models are downloaded separately, under their own licences: Phonon 31m is Apache 2.0, and Supertonic 3 is OpenRAIL-M, which limits how it may be used. Work by others included here, and in the Docker image, is listed in [the notices](THIRD-PARTY-NOTICES.txt).
+[MIT](LICENSE). Models are downloaded separately, under their own licences: Phonon 31m is Apache 2.0, Supertonic 3 is OpenRAIL-M, which limits how it may be used, and Pocket TTS is CC BY 4.0, with uses that Kyutai forbid. Work by others included here, and in the Docker image, is listed in [the notices](THIRD-PARTY-NOTICES.txt).

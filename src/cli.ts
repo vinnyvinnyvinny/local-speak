@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 import { Command } from 'commander';
 import { readFileSync } from 'fs';
-import { writeFile } from 'fs/promises';
+import { readFile, writeFile } from 'fs/promises';
 import { request, type IncomingHttpHeaders } from 'http';
-import { extname } from 'path';
+import { basename, extname } from 'path';
 import { text as readAll } from 'stream/consumers';
 import { setTimeout as sleep } from 'timers/promises';
 import { loadConfig } from './config.js';
 import { FORMAT_NAMES } from './formats.js';
+import type { AddedVoice } from './voices.js';
 
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8')) as { version: string };
 
@@ -35,16 +36,20 @@ async function serviceUrl(): Promise<string> {
 
 // Not fetch(), which gives up after five minutes without an answer. A long text can take longer.
 async function call(method: string, path: string, body?: object): Promise<Reply> {
+  // A form has to be encoded, along with the header that says how.
+  const encoded = body instanceof FormData ? new Response(body) : null;
+  const headers = encoded ? { 'content-type': encoded.headers.get('content-type')! } : body && { 'content-type': 'application/json' };
+  const payload = encoded ? Buffer.from(await encoded.arrayBuffer()) : body && JSON.stringify(body);
   const url = await serviceUrl();
   const reply = await new Promise<Reply>((resolve, reject) => {
-    const outgoing = request(url + path, { method, headers: body && { 'content-type': 'application/json' } }, response => {
+    const outgoing = request(url + path, { method, headers }, response => {
       const chunks: Buffer[] = [];
       response.on('data', (chunk: Buffer) => chunks.push(chunk));
       response.on('error', reject);
       response.on('end', () => resolve({ status: response.statusCode ?? 0, headers: response.headers, body: Buffer.concat(chunks) }));
     });
     outgoing.on('error', reject);
-    outgoing.end(body && JSON.stringify(body));
+    outgoing.end(payload);
   }).catch((err: NodeJS.ErrnoException) => {
     if (err.code === 'ECONNREFUSED') throw new Error(`Could not reach the service at ${url}. Is it running? Use: speak start`);
     throw new Error(`Lost contact with the service at ${url}: ${err.message}`);
@@ -69,7 +74,7 @@ interface ModelState {
   licence: string;
   languages: string[];
   restrictions: string | null;
-  licence_url: string;
+  terms_url: string | null;
   downloaded: boolean;
   downloading: boolean;
   download_error: string | null;
@@ -114,7 +119,7 @@ program
   .description('Download a model, or check and repair one')
   .action(async (name: string) => {
     const about = (await getModels()).models.find(m => m.name === name);
-    if (about?.restrictions && !about.downloaded) console.log(`${about.restrictions}\n${about.licence_url}\n`);
+    if (about?.restrictions && !about.downloaded) console.log(`${about.restrictions}\n${about.terms_url}\n`);
     try {
       await call('POST', `/models/${encodeURIComponent(name)}/pull`);
     } catch (err) {
@@ -139,16 +144,42 @@ program
   .description('List voices')
   .option('-m, --model <model>', 'only this model\'s voices')
   .action(async ({ model }: { model?: string }) => {
-    const { voices } = await getJson<{ voices: { id: string; model: string; locale: string | null; gender: string | null; description: string; default: boolean }[] }>(
+    const { voices } = await getJson<{ voices: { id: string; model: string; locale: string | null; gender: string | null; description: string; default: boolean; added: boolean }[] }>(
       `/voices${model ? `?model=${encodeURIComponent(model)}` : ''}`);
     const width = Math.max(...voices.map(v => v.id.length));
     let shown = '';
     for (const v of voices) {
       if (v.model !== shown) console.log(`${shown && '\n'}${v.model}`);
       shown = v.model;
-      const kind = [v.locale, v.gender].filter(Boolean).join(' ') || 'character';
+      const kind = [v.locale, v.gender].filter(Boolean).join(' ') || (v.added ? 'added' : 'character');
       console.log(`  ${v.id.padEnd(width)}  ${kind.padEnd(12)}  ${v.default ? '(default) ' : ''}${v.description}`);
     }
+  });
+
+program
+  .command('add-voice <recording>')
+  .description('Copy a voice from a recording, for the pocket-tts models. Needs SPEAK_CLONING=true')
+  .requiredOption('-n, --name <name>', 'what to call it')
+  .option('--mine', 'this is my own voice')
+  .option('--permission', 'the speaker has explicitly agreed to have their voice copied and used here')
+  .action(async (path: string, { name, mine, permission }: { name: string; mine?: boolean; permission?: boolean }) => {
+    if (Boolean(mine) === Boolean(permission)) {
+      throw new Error('Only copy a voice with its owner\'s consent. Add --mine if it is your own voice, or --permission if the speaker has explicitly agreed.');
+    }
+    const form = new FormData();
+    form.append('name', name);
+    form.append('consent', mine ? 'mine' : 'permission');
+    form.append('recording', new Blob([await readFile(path)]), basename(path));
+    const voice = JSON.parse((await call('POST', '/voices', form)).body.toString()) as AddedVoice;
+    console.log(`Added ${voice.name}. To use it: speak say "Hello" -o hello.mp3 --model pocket-tts-en --voice ${voice.id}`);
+  });
+
+program
+  .command('remove-voice <voice>')
+  .description('Delete an added voice and its recording')
+  .action(async (id: string) => {
+    await call('DELETE', `/voices/${encodeURIComponent(id)}`);
+    console.log(`Deleted ${id}.`);
   });
 
 program

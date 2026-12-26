@@ -4,7 +4,6 @@ import { Tokenizer } from '@huggingface/tokenizers';
 import { readFile } from 'fs/promises';
 import * as ort from 'onnxruntime-node';
 import { join } from 'path';
-import type { Voice } from '../models.js';
 import { spellOut, splitText } from '../text.js';
 import type { EngineLoader, SpeechEngine, SpeechPart } from './types.js';
 
@@ -58,7 +57,6 @@ class PhononEngine implements SpeechEngine {
   private readonly cacheNames: string[];
 
   constructor(
-    private readonly dir: string,
     private readonly tokenizer: PhononTokenizer,
     private readonly model: ort.InferenceSession,
     private readonly decoder: ort.InferenceSession,
@@ -66,8 +64,8 @@ class PhononEngine implements SpeechEngine {
     this.cacheNames = model.inputNames.filter(name => name.startsWith('past_key_values.'));
   }
 
-  async *speak(text: string, voice: Voice): AsyncIterable<SpeechPart> {
-    const prompt = await this.loadVoice(voice);
+  async *speak(text: string, voicePath: string): AsyncIterable<SpeechPart> {
+    const prompt = await this.loadVoice(voicePath);
     for (const passage of splitText(spellOut(text), PASSAGE_TOKENS, t => this.tokenizer.encode(t).length)) {
       yield await this.speakPassage(passage, prompt);
     }
@@ -77,8 +75,8 @@ class PhononEngine implements SpeechEngine {
     await Promise.all([this.model.release(), this.decoder.release()]);
   }
 
-  private async loadVoice(voice: Voice): Promise<ort.Tensor> {
-    const file = await readFile(join(this.dir, voice.file.path));
+  private async loadVoice(path: string): Promise<ort.Tensor> {
+    const file = await readFile(path);
     const stored = new Float32Array(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength));
     // Stored one feature at a time, but the model wants one frame at a time.
     const frames = stored.length / VOICE_SIZE;
@@ -139,5 +137,5 @@ export const loadPhonon: EngineLoader = async (_model, dir, { threads }) => {
     ort.InferenceSession.create(join(dir, 'onnx', 'model_q4.onnx'), sessionOptions),
     ort.InferenceSession.create(join(dir, 'onnx', 'mimi_decoder_int8.onnx'), sessionOptions),
   ]);
-  return new PhononEngine(dir, tokenizer, model, decoder);
+  return new PhononEngine(tokenizer, model, decoder);
 };

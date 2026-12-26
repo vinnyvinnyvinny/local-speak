@@ -14,6 +14,13 @@ export function durationMs(pcmBytes: number, sampleRate: number): number {
   return Math.round((pcmBytes / BYTES_PER_SAMPLE / sampleRate) * 1000);
 }
 
+/** Reads a file made by toWav(). */
+export function readWav(file: Buffer): { samples: Float32Array; sampleRate: number } {
+  const samples = new Float32Array((file.length - HEADER_BYTES) / BYTES_PER_SAMPLE);
+  for (let i = 0; i < samples.length; i++) samples[i] = file.readInt16LE(HEADER_BYTES + i * BYTES_PER_SAMPLE) / 32768;
+  return { samples, sampleRate: file.readUInt32LE(24) };
+}
+
 /** A complete WAV file from mono 16-bit PCM. */
 export function toWav(pcm: Buffer[], sampleRate: number): Buffer {
   const dataBytes = pcm.reduce((sum, part) => sum + part.length, 0);
