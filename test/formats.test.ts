@@ -1,3 +1,4 @@
+import { finished } from 'stream/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { toPcm16 } from '../src/wav.js';
 
@@ -15,6 +16,17 @@ describe.skipIf(!hasFfmpeg)('encode', () => {
     expect(mp3.toString('latin1', 0, 3)).toBe('ID3');
     expect(mp3.length).toBeGreaterThan(7000); // 64 kbit/s is 8000 bytes a second
     expect(mp3.length).toBeLessThan(10_000);
+  });
+
+  it('sends MP3 out before the speech is finished', async () => {
+    const { write, end, output } = (await load()).startEncoder('mp3', 24_000);
+    write(tone);
+    let received = 0;
+    await new Promise<void>(resolve => {
+      output.on('data', (chunk: Buffer) => { if ((received += chunk.length) > 6000) resolve(); }); // 0.75 of the 1 second
+    });
+    end();
+    await finished(output);
   });
 
   it('makes an Opus file', async () => {

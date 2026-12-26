@@ -67,6 +67,9 @@ interface ModelState {
   name: string;
   size_mb: number;
   licence: string;
+  languages: string[];
+  restrictions: string | null;
+  licence_url: string;
   downloaded: boolean;
   downloading: boolean;
   download_error: string | null;
@@ -102,7 +105,7 @@ program
     const { default: defaultModel, models } = await getModels();
     for (const m of models) {
       const state = m.downloading ? 'downloading' : m.downloaded ? 'downloaded' : 'not downloaded';
-      console.log(`${m.name}${m.name === defaultModel ? ' (default)' : ''}  ${m.size_mb} MB  ${m.licence}  ${state}`);
+      console.log(`${m.name}${m.name === defaultModel ? ' (default)' : ''}  ${m.size_mb} MB  ${m.languages.join(' ')}  ${m.licence}  ${state}`);
     }
   });
 
@@ -110,6 +113,8 @@ program
   .command('pull <model>')
   .description('Download a model, or check and repair one')
   .action(async (name: string) => {
+    const about = (await getModels()).models.find(m => m.name === name);
+    if (about?.restrictions) console.log(`${about.restrictions}\n${about.licence_url}\n`);
     try {
       await call('POST', `/models/${encodeURIComponent(name)}/pull`);
     } catch (err) {
@@ -134,12 +139,15 @@ program
   .description('List voices')
   .option('-m, --model <model>', 'only this model\'s voices')
   .action(async ({ model }: { model?: string }) => {
-    const { voices } = await getJson<{ voices: { id: string; locale: string | null; gender: string | null; description: string; default: boolean }[] }>(
+    const { voices } = await getJson<{ voices: { id: string; model: string; locale: string | null; gender: string | null; description: string; default: boolean }[] }>(
       `/voices${model ? `?model=${encodeURIComponent(model)}` : ''}`);
     const width = Math.max(...voices.map(v => v.id.length));
+    let shown = '';
     for (const v of voices) {
+      if (v.model !== shown) console.log(`${shown && '\n'}${v.model}`);
+      shown = v.model;
       const kind = [v.locale, v.gender].filter(Boolean).join(' ') || 'character';
-      console.log(`${v.id.padEnd(width)}  ${kind.padEnd(12)}  ${v.default ? '(default) ' : ''}${v.description}`);
+      console.log(`  ${v.id.padEnd(width)}  ${kind.padEnd(12)}  ${v.default ? '(default) ' : ''}${v.description}`);
     }
   });
 
@@ -149,13 +157,14 @@ program
   .requiredOption('-o, --output <file>', `audio file to write. Its ending sets the format: ${FORMAT_NAMES.map(f => `.${f}`).join(', ')}`)
   .option('-v, --voice <voice>', 'voice to use, from: speak voices')
   .option('-m, --model <model>', 'model to use, from: speak models')
+  .option('-l, --language <code>', 'language of the text, such as de. Defaults to the model\'s first, English')
   .option('-f, --format <format>', 'format, if the file\'s ending does not say')
-  .action(async (given: string | undefined, options: { output: string; voice?: string; model?: string; format?: string }) => {
-    const { output, voice, model } = options;
+  .action(async (given: string | undefined, options: { output: string; voice?: string; model?: string; language?: string; format?: string }) => {
+    const { output, voice, model, language } = options;
     const format = options.format ?? extname(output).slice(1).toLowerCase();
     if (!format) throw new Error(`Give ${output} an ending such as .wav or .mp3, or set --format`);
     const text = given ?? await readAll(process.stdin);
-    const { headers, body } = await call('POST', '/speak', { text, voice, model, format });
+    const { headers, body } = await call('POST', '/speak', { text, voice, model, language, format });
     await writeFile(output, body);
     console.log(`Saved ${Number(headers['x-speak-duration-ms']) / 1000}s of speech to ${output}`);
   });

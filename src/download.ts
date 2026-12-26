@@ -3,10 +3,13 @@ import { createReadStream, createWriteStream } from 'fs';
 import { mkdir, rename, rm } from 'fs/promises';
 import { dirname, join } from 'path';
 import { pipeline } from 'stream/promises';
+import { setTimeout as sleep } from 'timers/promises';
 import { allFiles, modelDir, type KnownModel, type ModelFile } from './models.js';
 
 const STALL_MS = 60_000;
 const PARALLEL_FILES = 4;
+const ATTEMPTS = 3;
+const RETRY_MS = 2000; // and twice that before the third
 
 async function sha256(path: string): Promise<string> {
   const hash = createHash('sha256');
@@ -68,7 +71,7 @@ async function downloadFile(url: string, path: string, file: ModelFile, cancelle
 export async function downloadModel(
   model: KnownModel,
   cacheDir: string,
-  { host = 'https://huggingface.co', stallMs = STALL_MS } = {},
+  { host = 'https://huggingface.co', stallMs = STALL_MS, retryMs = RETRY_MS } = {},
 ): Promise<void> {
   const dir = modelDir(model, cacheDir);
   const waiting = allFiles(model);
@@ -78,7 +81,16 @@ export async function downloadModel(
     for (let file = waiting.shift(); file && !failed.signal.aborted; file = waiting.shift()) {
       const path = join(dir, file.path);
       if (await isIntact(path, file)) continue;
-      await downloadFile(`${host}/${model.repo}/resolve/${model.revision}/${file.path}`, path, file, failed.signal, stallMs);
+      const url = `${host}/${model.repo}/resolve/${model.revision}/${file.path}`;
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await downloadFile(url, path, file, failed.signal, stallMs);
+          break;
+        } catch (err) {
+          if (attempt === ATTEMPTS || failed.signal.aborted) throw err;
+          await sleep(retryMs * attempt);
+        }
+      }
     }
   };
   // When one file fails, stop the others, and wait for them so that nothing is still writing afterwards.

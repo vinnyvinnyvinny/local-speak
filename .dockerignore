@@ -1,0 +1,13 @@
+node_modules
+dist
+.env
+*.log
+.git
+test
+*.md
+.github
+scripts
+docker-compose*.yml
+*.wav
+*.mp3
+*.opus

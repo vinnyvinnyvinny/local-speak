@@ -1,10 +1,14 @@
 {
   "name": "@vinnyvinnyvinny/local-speak",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Local text-to-speech service — open-source voice models via ONNX",
   "private": true,
   "license": "MIT",
   "author": "Vineet Jobanputra",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vinnyvinnyvinny/local-speak.git"
+  },
   "type": "module",
   "main": "dist/index.js",
   "bin": {
@@ -27,6 +31,7 @@
     "commander": "^12.1.0",
     "cosmiconfig": "^9.0.0",
     "fastify": "^5.12.10",
+    "n2words": "^6.4.0",
     "onnxruntime-node": "1.30.0"
   },
   "devDependencies": {

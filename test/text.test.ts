@@ -36,6 +36,17 @@ describe('splitText', () => {
     expect(splitText('Dr. Smith met J. Jones. They left.', 5, words)).toEqual(['Dr. Smith met J. Jones.', 'They left.']);
   });
 
+  it('does not end a sentence at a day of the month', () => {
+    expect(splitText('Am 14. März ist es so weit. Bis dann.', 7, words)).toEqual(['Am 14. März ist es so weit.', 'Bis dann.']);
+  });
+
+  it('knows how other languages end sentences', () => {
+    const letters = (text: string) => text.length;
+    expect(splitText('会議です。「はい。」どうぞ。', 1, () => 1)).toEqual(['会議です。', '「はい。」', 'どうぞ。']);
+    expect(splitText('यह है। वह है।', 6, letters)).toEqual(['यह है।', 'वह है।']);
+    expect(splitText('هل أنت؟ نعم.', 7, letters)).toEqual(['هل أنت؟', 'نعم.']);
+  });
+
   it('ends a sentence at a blank line, but not at a line break', () => {
     expect(splitText('Notes\n\nWe met\ntoday', 1, words)).toEqual(['Notes.', 'We met today.'].flatMap(s => splitText(s, 1, words)));
     expect(splitText('Notes\n\nWe met', 9, words)).toEqual(['Notes. We met.']);

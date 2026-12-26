@@ -6,7 +6,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Config } from '../src/config.js';
 import { downloadModel } from '../src/download.js';
-import { DEFAULT_MODEL as MODEL, allFiles, isModelDownloaded, modelDir } from '../src/models.js';
+import { DEFAULT_MODEL as MODEL, allFiles, isModelDownloaded, modelByName, modelDir } from '../src/models.js';
 import { canEncode, encode } from '../src/formats.js';
 import { buildServer } from '../src/server.js';
 import type { SpeakRequest, Speech, SpeechProcess } from '../src/speech-process.js';
@@ -30,9 +30,9 @@ let loaded: string | null;
 const speak = vi.fn<(request: SpeakRequest) => Promise<Speech>>();
 
 /** Files of the right size, with nothing in them. */
-function installModel(): void {
-  for (const file of allFiles(MODEL)) {
-    const path = join(modelDir(MODEL, config.cacheDir), file.path);
+function installModel(model = MODEL): void {
+  for (const file of allFiles(model)) {
+    const path = join(modelDir(model, config.cacheDir), file.path);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, '');
     truncateSync(path, file.bytes);
@@ -95,7 +95,8 @@ describe('POST /speak', () => {
     ['an unknown voice', { text: 'a', voice: 'b' }, 'unknown_voice'],
     ['a language the model does not speak', { text: 'a', language: 'fr' }, 'unsupported_language'],
     ['another format', { text: 'a', format: 'flac' }, 'unsupported_format'],
-    ['streaming', { text: 'a', stream: true }, 'streaming_not_supported'],
+    ['streaming a WAV file', { text: 'a', stream: true }, 'unsupported_format'],
+    ['an unclear stream setting', { text: 'a', format: 'pcm', stream: 'yes' }, 'invalid_parameter'],
     ['a body that is not JSON', '{', 'invalid_request'],
   ])('refuses %s', async (_name, body, code) => {
     const res = await say(body);
@@ -110,6 +111,16 @@ describe('POST /speak', () => {
     expect(res.headers).toMatchObject({ 'content-type': type, 'x-speak-duration-ms': '1000' });
     expect(res.body).toBe('encoded');
     expect(vi.mocked(encode).mock.lastCall![1]).toBe(format);
+  });
+
+  it('passes the language on, without any region', async () => {
+    const supertonic = modelByName('supertonic-3')!;
+    installModel(supertonic);
+    config.voice = 'hugh'; // belongs to the default model only
+    expect((await say({ text: 'Hallo', model: supertonic.name, language: 'de-AT' })).headers['x-speak-voice']).toBe('f1');
+    expect(speak.mock.calls[0][0]).toMatchObject({ model: 'supertonic-3', language: 'de' });
+    await say({ text: 'Hello', model: supertonic.name });
+    expect(speak.mock.calls[1][0].language).toBe('en');
   });
 
   it('says ffmpeg is missing before doing any work', async () => {
@@ -162,6 +173,61 @@ describe('POST /speak', () => {
   });
 });
 
+describe('streaming', () => {
+  const body = JSON.stringify({ text: 'Hello', format: 'pcm', stream: true });
+  const start = async () => {
+    installModel();
+    await server.listen({ port: 0, host: '127.0.0.1' });
+    return fetch(`http://127.0.0.1:${(server.server.address() as AddressInfo).port}/speak`, {
+      method: 'POST', body, headers: { 'content-type': 'application/json' },
+    });
+  };
+
+  it('sends audio as it is made', async () => {
+    let finish!: () => void;
+    speak.mockImplementationOnce(async ({ onAudio }) => {
+      onAudio!(Buffer.from('first'), 24_000);
+      await new Promise<void>(resolve => { finish = resolve; });
+      onAudio!(Buffer.from('second'), 24_000);
+      return { pcm: [], sampleRate: 24_000 };
+    });
+    const res = await start();
+    expect(res.headers.get('content-type')).toBe('audio/pcm;rate=24000;channels=1');
+    expect(res.headers.get('x-speak-voice')).toBe('edwin');
+    const reader = res.body!.getReader();
+    expect(Buffer.from((await reader.read()).value!).toString()).toBe('first'); // while still speaking
+    finish();
+    expect(Buffer.from((await reader.read()).value!).toString()).toBe('second');
+    expect((await reader.read()).done).toBe(true);
+  });
+
+  it('breaks off, rather than ending normally, after a failure partway', async () => {
+    speak.mockImplementationOnce(async ({ onAudio }) => {
+      onAudio!(Buffer.from('first'), 24_000);
+      await new Promise(resolve => { setTimeout(resolve, 50); });
+      throw new Error('engine broke');
+    });
+    const res = await start();
+    expect(res.status).toBe(200);
+    await expect(res.arrayBuffer()).rejects.toThrow();
+    expect(logged).toContain('[speak] Speaking failed partway: engine broke');
+    expect((await say({ text: 'Next' })).statusCode).toBe(200);
+  });
+
+  it('answers a failure before any audio like any other', async () => {
+    speak.mockRejectedValueOnce(new Error('engine broke'));
+    const res = await start();
+    expect([res.status, (await res.json() as { code: string }).code]).toEqual([500, 'speech_failed']);
+  });
+});
+
+it('serves a page whose script is valid', async () => {
+  const res = await server.inject('/');
+  expect(res.headers['content-type']).toContain('text/html');
+  const script = /<script>([^]*)<\/script>/.exec(res.body)![1];
+  expect(() => new Function(script)).not.toThrow();
+});
+
 describe('models', () => {
   const state = async () => (await server.inject('/models')).json().models[0];
 
@@ -181,7 +247,10 @@ describe('models', () => {
   it('deletes and unloads', async () => {
     installModel();
     await say({ text: 'Hello' });
-    expect(await state()).toMatchObject({ loaded: true, size_mb: 65, voices: 42, licence: 'Apache-2.0' });
+    expect(await state()).toMatchObject({ loaded: true, size_mb: 65, voices: 42, licence: 'Apache-2.0', restrictions: null });
+    expect((await server.inject('/models')).json().models[1]).toMatchObject({
+      name: 'supertonic-3', licence: 'OpenRAIL-M', restrictions: expect.stringContaining('machine-generated'), downloaded: false,
+    });
     expect((await server.inject({ method: 'POST', url: '/models/unload' })).json()).toEqual({ status: 'unloaded', model: MODEL.name });
     expect((await server.inject({ method: 'POST', url: '/models/unload' })).json()).toEqual({ status: 'not_loaded', model: null });
     const remove = () => server.inject({ method: 'DELETE', url: `/models/${MODEL.name}` });
@@ -201,18 +270,19 @@ describe('GET /voices', () => {
 
   it('describes every voice, marking the default', async () => {
     const all = await voices();
-    expect(all).toHaveLength(42);
+    expect(all).toHaveLength(52);
     expect(all.find((v: { id: string }) => v.id === 'hugh')).toEqual({
-      id: 'hugh', name: 'Hugh', model: 'phonon-31m', language: 'en', locale: 'en-GB', gender: 'male', description: expect.any(String), default: false,
+      id: 'hugh', name: 'Hugh', model: 'phonon-31m', languages: ['en'], locale: 'en-GB', gender: 'male', description: expect.any(String), default: false,
     });
     const defaults = async () => (await voices()).filter((v: { default: boolean }) => v.default).map((v: { id: string }) => v.id);
-    expect(await defaults()).toEqual(['edwin']);
+    expect(await defaults()).toEqual(['edwin', 'f1']);
     config.voice = 'hugh';
-    expect(await defaults()).toEqual(['hugh']);
+    expect(await defaults()).toEqual(['hugh', 'f1']);
   });
 
   it('can be limited to one model', async () => {
     expect(await voices('?model=phonon-31m')).toHaveLength(42);
+    expect((await voices('?model=supertonic-3'))[0]).toMatchObject({ id: 'f1', gender: 'female', default: true });
     const res = await server.inject('/voices?model=nope');
     expect([res.statusCode, res.json().code]).toEqual([400, 'unknown_model']);
   });

@@ -1,3 +1,5 @@
+// Based on Phonon support in Hugging Face's transformers.js, rewritten to run the model directly.
+// Apache License 2.0. See THIRD-PARTY-NOTICES.txt.
 import { Tokenizer } from '@huggingface/tokenizers';
 import { readFile } from 'fs/promises';
 import * as ort from 'onnxruntime-node';

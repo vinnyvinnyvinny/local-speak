@@ -1,13 +1,17 @@
 import { Mutex } from 'async-mutex';
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { existsSync, readFileSync } from 'fs';
+import type { Readable } from 'stream';
 import { refusalReason } from './access.js';
 import { loadConfig, type Config } from './config.js';
 import { deleteModel, downloadModel } from './download.js';
-import { FORMATS, FORMAT_NAMES, canEncode, encode, isFormat } from './formats.js';
+import {
+  FORMATS, FORMAT_NAMES, STREAMING_FORMATS, canEncode, encode, isFormat, startEncoder, type Encoder, type FormatName,
+} from './formats.js';
 import { KNOWN_MODELS, isModelDownloaded, modelByName, modelDir, sizeMb, voiceById, type KnownModel, type Voice } from './models.js';
-import { SpeechProcess } from './speech-process.js';
+import { SpeechProcess, type SpeakRequest, type Speech } from './speech-process.js';
 import { isSpeakable } from './text.js';
+import { UI_HTML } from './ui.js';
 import { durationMs } from './wav.js';
 
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8')) as { version: string };
@@ -81,7 +85,8 @@ function parseSpeakRequest(body: unknown, config: Config) {
       `Unknown voice for ${model.name}: ${voiceId}. Use GET /voices to list available voices.`);
   }
 
-  const language = optionalText('language') ?? voice.language;
+  // A region, as in de-AT, makes no difference to any of the models.
+  const language = (optionalText('language') ?? model.languages[0]).toLowerCase().split(/[-_]/)[0];
   if (!model.languages.includes(language)) {
     throw new RequestError(400, 'unsupported_language',
       `${model.name} does not speak this language: ${language}. Choose from: ${model.languages.join(', ')}`);
@@ -90,10 +95,12 @@ function parseSpeakRequest(body: unknown, config: Config) {
   if (!isFormat(format)) {
     throw new RequestError(400, 'unsupported_format', `Unsupported format: ${format}. Choose from: ${FORMAT_NAMES.join(', ')}`);
   }
-  if (fields['stream'] !== undefined && fields['stream'] !== false) {
-    throw new RequestError(400, 'streaming_not_supported', 'Streaming is not available yet. Leave out the stream field.');
+  const stream = fields['stream'] ?? false;
+  if (typeof stream !== 'boolean') throw new RequestError(400, 'invalid_parameter', 'Field stream must be true or false');
+  if (stream && !STREAMING_FORMATS.includes(format)) {
+    throw new RequestError(400, 'unsupported_format', `${format} cannot be streamed. Set format to one of: ${STREAMING_FORMATS.join(', ')}`);
   }
-  return { text, model, voice, format };
+  return { text, model, voice, language, format, stream };
 }
 
 export function buildServer(config: Config, speech = new SpeechProcess()): FastifyInstance {
@@ -126,6 +133,72 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
       .finally(() => downloading.delete(model.name));
   }
 
+  interface Job {
+    text: string;
+    model: KnownModel;
+    voice: Voice;
+    language: string;
+    signal: AbortSignal;
+    onAudio?: SpeakRequest['onAudio'];
+  }
+
+  /** Waits for earlier jobs, then speaks. */
+  async function speakInTurn({ text, model, voice, language, signal, onAudio }: Job): Promise<Speech> {
+    waiting++;
+    const release = await speaking.acquire();
+    waiting--;
+    try {
+      signal.throwIfAborted();
+      if (!isModelDownloaded(model, config.cacheDir)) {
+        throw new RequestError(503, 'model_not_downloaded',
+          `Model ${model.name} is not downloaded. Run POST /models/${model.name}/pull first.`);
+      }
+      status = speech.loadedModel() === model.name ? 'speaking' : 'loading';
+      return await speech.speak({
+        text,
+        model: model.name,
+        voice: voice.id,
+        language,
+        cacheDir: config.cacheDir,
+        modelTtl: config.modelTtl,
+        signal,
+        onLoaded: () => { status = 'speaking'; },
+        onAudio,
+      });
+    } finally {
+      status = 'idle';
+      release();
+    }
+  }
+
+  /**
+   * Resolves when the first audio is ready, so that a failure before then can still be answered properly.
+   * After that, all a failure can do is break off the output. The job carries on at its own pace, and
+   * never waits for a slow listener.
+   */
+  function speakAsStream(job: Job, format: FormatName): Promise<{ output: Readable; sampleRate: number }> {
+    return new Promise((resolve, reject) => {
+      let encoder: Encoder | undefined;
+      speakInTurn({
+        ...job,
+        onAudio: (pcm, sampleRate) => {
+          if (!encoder) {
+            encoder = startEncoder(format, sampleRate, job.signal);
+            resolve({ output: encoder.output, sampleRate });
+          }
+          encoder.write(pcm);
+        },
+      }).then(
+        () => (encoder ? encoder.end() : reject(new Error('The model made no sound'))),
+        (err: Error) => {
+          if (!encoder) return reject(err);
+          if (!(err instanceof ClientGoneError)) console.error(`[speak] Speaking failed partway: ${errorMessage(err)}`);
+          encoder.fail(err);
+        },
+      );
+    });
+  }
+
   function requestedModel(request: FastifyRequest): KnownModel {
     const { name } = request.params as { name: string };
     const model = modelByName(name);
@@ -156,6 +229,8 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
   server.setNotFoundHandler((_request, reply) =>
     reply.status(404).send({ error: 'There is nothing at this address', code: 'not_found' }));
 
+  server.get('/', async (_request, reply) => reply.type('text/html; charset=utf-8').send(UI_HTML));
+
   server.get('/health', async () => ({
     status: 'ok',
     version,
@@ -166,12 +241,15 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
 
   server.get('/models', async () => ({
     default: config.model,
+    max_chars: config.maxChars,
     models: KNOWN_MODELS.map(m => ({
       name: m.name,
       size_mb: sizeMb(m),
       languages: m.languages,
       voices: m.voices.length,
       licence: m.licence,
+      licence_url: m.licence_url,
+      restrictions: m.restrictions,
       source: `https://huggingface.co/${m.repo}`,
       downloaded: isModelDownloaded(m, config.cacheDir),
       downloading: downloading.has(m.name),
@@ -218,7 +296,7 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
   }));
 
   server.post('/speak', async (request, reply) => {
-    const { text, model, voice, format } = parseSpeakRequest(request.body, config);
+    const { text, model, voice, language, format, stream } = parseSpeakRequest(request.body, config);
     // Checked first, as finding out after speaking would waste all that work.
     if (!await canEncode(format)) {
       throw new RequestError(503, 'ffmpeg_missing', `Making ${format} files needs ffmpeg, which is not installed. Install it, or use wav.`);
@@ -229,30 +307,17 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
       if (!reply.raw.writableFinished) gone.abort(new ClientGoneError('The client went away'));
     });
 
-    waiting++;
-    const release = await speaking.acquire();
-    waiting--;
+    const job = { text, model, voice, language, signal: gone.signal };
+    reply.header('X-Speak-Model', model.name).header('X-Speak-Voice', voice.id);
     try {
-      gone.signal.throwIfAborted();
-      if (!isModelDownloaded(model, config.cacheDir)) {
-        throw new RequestError(503, 'model_not_downloaded',
-          `Model ${model.name} is not downloaded. Run POST /models/${model.name}/pull first.`);
+      if (stream) {
+        const { output, sampleRate } = await speakAsStream(job, format);
+        return await reply.type(FORMATS[format].contentType(sampleRate)).send(output);
       }
-      status = speech.loadedModel() === model.name ? 'speaking' : 'loading';
-      const spoken = await speech.speak({
-        text,
-        model: model.name,
-        voice: voice.id,
-        cacheDir: config.cacheDir,
-        modelTtl: config.modelTtl,
-        signal: gone.signal,
-        onLoaded: () => { status = 'speaking'; },
-      });
+      const spoken = await speakInTurn(job);
       const audio = await encode(spoken, format, gone.signal);
       return await reply
-        .type(FORMATS[format].contentType)
-        .header('X-Speak-Model', model.name)
-        .header('X-Speak-Voice', voice.id)
+        .type(FORMATS[format].contentType(spoken.sampleRate))
         .header('X-Speak-Duration-Ms', durationMs(spoken.pcm.reduce((sum, part) => sum + part.length, 0), spoken.sampleRate))
         .send(audio);
     } catch (err) {
@@ -261,9 +326,6 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
       console.error(`[speak] Speaking failed: ${errorMessage(err)}`);
       throw new RequestError(500, 'speech_failed',
         `Speaking failed. If this keeps happening, download the model again with POST /models/${model.name}/pull. Details: ${errorMessage(err)}`);
-    } finally {
-      status = 'idle';
-      release();
     }
   });
 

@@ -12,12 +12,15 @@ export interface SpeakRequest {
   text: string;
   model: string;
   voice: string;
+  language: string;
   cacheDir: string;
   /** Seconds to keep the model afterwards. 0 unloads it at once, -1 never does. */
   modelTtl: number;
   /** Stops the job after the passage being spoken. speak() then rejects. */
   signal?: AbortSignal;
   onLoaded?: () => void;
+  /** Called with each piece of audio as it is made. */
+  onAudio?: (pcm: Buffer, sampleRate: number) => void;
 }
 
 export interface Speech {
@@ -26,7 +29,7 @@ export interface Speech {
   sampleRate: number;
 }
 
-function run(child: ChildProcess, { signal, onLoaded, modelTtl: _, ...request }: SpeakRequest): Promise<Speech> {
+function run(child: ChildProcess, { signal, onLoaded, onAudio, modelTtl: _, ...request }: SpeakRequest): Promise<Speech> {
   return new Promise((resolve, reject) => {
     const speech: Speech = { pcm: [], sampleRate: 0 };
     const settle = (finish: () => void) => {
@@ -41,8 +44,10 @@ function run(child: ChildProcess, { signal, onLoaded, modelTtl: _, ...request }:
       if (reply.type === 'loaded') {
         onLoaded?.();
       } else if (reply.type === 'audio') {
-        speech.pcm.push(Buffer.from(reply.pcm));
+        const pcm = Buffer.from(reply.pcm);
+        speech.pcm.push(pcm);
         speech.sampleRate = reply.sampleRate;
+        onAudio?.(pcm, reply.sampleRate);
         if (reply.cutOff) console.warn('[speak] A passage reached the length limit, so its ending may be missing');
       } else if (reply.type === 'done') {
         settle(() => (signal?.aborted ? reject(signal.reason) : resolve(speech)));
@@ -121,6 +126,8 @@ export class SpeechProcess {
   private ensureChild(): ChildProcess {
     if (this.child) return this.child;
     const child = fork(this.worker, {
+      // ONNX Runtime otherwise sends usage events to Microsoft. It must be told before it starts.
+      env: { ...process.env, ORT_DISABLE_TELEMETRY: '1' },
       serialization: 'advanced', // sends audio as bytes rather than as JSON
       execArgv: EXTENSION === '.ts' ? ['--import', 'tsx'] : [],
     });

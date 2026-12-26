@@ -53,9 +53,9 @@ it.each([
     res.end('the audio');
   };
   const output = join(dir, args[1]);
-  const result = await speak(['say', 'Hello', '-v', 'hugh', '-o', output, ...args.slice(2)]);
+  const result = await speak(['say', 'Hello', '-v', 'hugh', '-l', 'en', '-o', output, ...args.slice(2)]);
   expect(result).toEqual({ code: 0, out: `Saved 1.5s of speech to ${output}\n`, err: '' });
-  expect(sent).toEqual({ text: 'Hello', voice: 'hugh', format });
+  expect(sent).toEqual({ text: 'Hello', voice: 'hugh', language: 'en', format });
   expect(readFileSync(output, 'utf-8')).toBe('the audio');
 });
 
@@ -75,11 +75,14 @@ it.each([[null, 0], ['no network', 1]])('pull waits for a download already runni
   answers['POST /models/m/pull'] = json(409, { error: 'busy', code: 'download_in_progress' });
   let polls = 0;
   answers['GET /models'] = (req, res) => json(200, {
-    default: 'm', models: [{ name: 'm', downloading: ++polls < 2, downloaded: !download_error, download_error }],
+    default: 'm',
+    // The first look is for the licence.
+    models: [{ name: 'm', restrictions: 'No impersonation.', licence_url: 'https://l', downloading: ++polls < 3, downloaded: !download_error, download_error }],
   })(req, res);
   const result = await speak(['pull', 'm']);
   expect(result.code).toBe(code);
-  expect(polls).toBe(2);
+  expect(polls).toBe(3);
+  expect(result.out.indexOf('No impersonation.\nhttps://l')).toBe(0);
   expect(result.out + result.err).toContain(download_error ? 'Download failed: no network' : 'm is ready.');
 });
 

@@ -1,58 +1,107 @@
 import { spawn } from 'child_process';
+import { PassThrough, type Readable } from 'stream';
+import { buffer } from 'stream/consumers';
 import type { Speech } from './speech-process.js';
 import { toWav } from './wav.js';
 
 interface Format {
-  contentType: string;
-  /** How ffmpeg should write it. WAV needs no help. */
+  contentType: (sampleRate: number) => string;
+  /** Whether it can be sent while the speech is still being made. */
+  streams: boolean;
+  /** How ffmpeg should write it. The others need no help. */
   ffmpegArgs?: string[];
 }
 
 export const FORMATS = {
-  wav: { contentType: 'audio/wav' },
-  // A pipe can't be rewound to fill in the Xing header, and players manage without one at a fixed bit rate.
-  mp3: { contentType: 'audio/mpeg', ffmpegArgs: ['-c:a', 'libmp3lame', '-b:a', '64k', '-write_xing', '0', '-f', 'mp3'] },
-  opus: { contentType: 'audio/ogg', ffmpegArgs: ['-c:a', 'libopus', '-b:a', '32k', '-f', 'ogg'] },
+  // The length comes first in a WAV file, so it can't be sent until the end is known.
+  wav: { contentType: () => 'audio/wav', streams: false },
+  mp3: {
+    contentType: () => 'audio/mpeg',
+    streams: true,
+    // A pipe can't be rewound to fill in the Xing header, and players manage without one at a fixed bit rate.
+    ffmpegArgs: ['-c:a', 'libmp3lame', '-b:a', '64k', '-write_xing', '0', '-flush_packets', '1', '-f', 'mp3'],
+  },
+  opus: { contentType: () => 'audio/ogg', streams: false, ffmpegArgs: ['-c:a', 'libopus', '-b:a', '32k', '-f', 'ogg'] },
+  // 16-bit, little-endian.
+  pcm: { contentType: sampleRate => `audio/pcm;rate=${sampleRate};channels=1`, streams: true },
 } satisfies Record<string, Format>;
 
 export type FormatName = keyof typeof FORMATS;
 
 export const FORMAT_NAMES = Object.keys(FORMATS) as FormatName[];
+export const STREAMING_FORMATS = FORMAT_NAMES.filter(name => FORMATS[name].streams);
 
 export function isFormat(name: string): name is FormatName {
   return Object.hasOwn(FORMATS, name);
 }
 
-function runFfmpeg(args: string[], input: Buffer[], signal?: AbortSignal): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const ffmpeg = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', ...args], { signal });
-    const output: Buffer[] = [];
-    let problem = '';
-    ffmpeg.stdout.on('data', (chunk: Buffer) => output.push(chunk));
-    ffmpeg.stderr.on('data', (chunk: Buffer) => { problem += chunk.toString(); });
-    ffmpeg.on('error', err => reject(signal?.aborted ? signal.reason : err));
-    ffmpeg.on('close', code => {
-      if (code === 0) resolve(Buffer.concat(output));
-      else reject(new Error(`ffmpeg failed: ${problem.trim() || `exit code ${code}`}`));
-    });
-    ffmpeg.stdin.on('error', () => {}); // it stopped early, which 'close' reports
-    for (const part of input) ffmpeg.stdin.write(part);
-    ffmpeg.stdin.end();
+/** Turns PCM into another format as it arrives. */
+export interface Encoder {
+  write(pcm: Buffer): void;
+  end(): void;
+  /** Fails, rather than ending, if the audio is incomplete. */
+  output: Readable;
+  fail(err: Error): void;
+}
+
+function passThrough(): PassThrough {
+  const output = new PassThrough();
+  output.on('error', () => {}); // readers get it too; this only stops it being fatal when there are none
+  return output;
+}
+
+function ffmpegEncoder(args: string[], signal?: AbortSignal): Encoder {
+  const ffmpeg = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', ...args], { signal });
+  const output = passThrough();
+  let problem = '';
+  ffmpeg.stdout.pipe(output, { end: false }); // only a good exit means it is complete
+  ffmpeg.stderr.on('data', (chunk: Buffer) => { problem += chunk.toString(); });
+  ffmpeg.on('error', err => output.destroy(signal?.aborted ? signal.reason as Error : err));
+  ffmpeg.on('close', code => {
+    if (code === 0) output.end();
+    else output.destroy(new Error(`ffmpeg failed: ${problem.trim() || `exit code ${code}`}`));
   });
+  ffmpeg.stdin.on('error', () => {}); // it stopped early, which 'close' reports
+  return {
+    write: pcm => { ffmpeg.stdin.write(pcm); },
+    end: () => { ffmpeg.stdin.end(); },
+    output,
+    fail: err => {
+      output.destroy(err);
+      ffmpeg.kill();
+    },
+  };
+}
+
+/** For any format but WAV, which needs all of the audio at once. */
+export function startEncoder(name: FormatName, sampleRate: number, signal?: AbortSignal): Encoder {
+  const format: Format = FORMATS[name];
+  if (format.ffmpegArgs) {
+    const input = ['-probesize', '32', '-f', 's16le', '-ar', String(sampleRate), '-ac', '1', '-i', 'pipe:0'];
+    return ffmpegEncoder([...input, ...format.ffmpegArgs, 'pipe:1'], signal);
+  }
+  const output = passThrough();
+  return {
+    write: pcm => { output.write(pcm); },
+    end: () => { output.end(); },
+    output,
+    fail: err => { output.destroy(err); },
+  };
 }
 
 let ffmpegFound = false;
 
-/** Whether this format can be made here. All but WAV need ffmpeg to be installed. */
+/** Whether this format can be made here. Some need ffmpeg to be installed. */
 export async function canEncode(name: FormatName): Promise<boolean> {
-  if (name === 'wav' || ffmpegFound) return true;
-  ffmpegFound = await runFfmpeg(['-version'], []).then(() => true, () => false);
+  if (ffmpegFound || !(FORMATS[name] as Format).ffmpegArgs) return true;
+  ffmpegFound = await buffer(ffmpegEncoder(['-version']).output).then(() => true, () => false);
   return ffmpegFound;
 }
 
 export async function encode({ pcm, sampleRate }: Speech, name: FormatName, signal?: AbortSignal): Promise<Buffer> {
-  const format: Format = FORMATS[name];
-  if (!format.ffmpegArgs) return toWav(pcm, sampleRate);
-  const input = ['-f', 's16le', '-ar', String(sampleRate), '-ac', '1', '-i', 'pipe:0'];
-  return runFfmpeg([...input, ...format.ffmpegArgs, 'pipe:1'], pcm, signal);
+  if (name === 'wav') return toWav(pcm, sampleRate);
+  const { write, end, output } = startEncoder(name, sampleRate, signal);
+  pcm.forEach(write);
+  end();
+  return buffer(output);
 }

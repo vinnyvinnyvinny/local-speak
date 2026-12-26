@@ -11,7 +11,7 @@ export interface SpeechPart {
 export interface SpeechEngine {
   readonly sampleRate: number;
   /** Speaks the text a sentence or two at a time. Calls must not overlap. */
-  speak(text: string, voice: Voice): AsyncIterable<SpeechPart>;
+  speak(text: string, voice: Voice, language: string): AsyncIterable<SpeechPart>;
   dispose(): Promise<void>;
 }
 

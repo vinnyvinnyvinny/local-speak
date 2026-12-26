@@ -13,7 +13,9 @@ afterEach(async () => { await speech.unload(); });
 
 it('collects the audio in order, and keeps the model for the next job', async () => {
   const onLoaded = vi.fn();
-  const result = await speech.speak({ ...job, text: 'hello', onLoaded });
+  const onAudio = vi.fn();
+  const result = await speech.speak({ ...job, text: 'hello', onLoaded, onAudio });
+  expect(onAudio.mock.calls).toEqual(result.pcm.map(pcm => [pcm, 1000]));
   expect(result.sampleRate).toBe(1000);
   expect(Buffer.concat(result.pcm)).toEqual(Buffer.from([0, 0, 1, 0]));
   expect(onLoaded).toHaveBeenCalledOnce();
@@ -33,6 +35,10 @@ it.each([0, 1])('unloads the model after %i idle seconds, as asked', async model
 it('reports a failure, and unloads after one too', async () => {
   await expect(speech.speak({ ...job, text: 'fail', modelTtl: 0 })).rejects.toThrow('engine broke');
   expect(pidOf(speech)).toBeUndefined();
+});
+
+it('turns off the usage reports ONNX Runtime sends', async () => {
+  await expect(speech.speak({ ...job, text: 'telemetry' })).rejects.toThrow('off=1');
 });
 
 it('fails the job when the process is killed, and the next one still runs', async () => {

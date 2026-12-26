@@ -15,7 +15,7 @@ export const PHONON_FILES: ModelFile[] = [
 const VOICE_BYTES = 256_000;
 
 const voice = (id: string, name: string, locale: string | null, gender: string | null, path: string, sha256: string, description: string): Voice =>
-  ({ id, name, language: 'en', locale, gender, description, file: { path, bytes: VOICE_BYTES, sha256 } });
+  ({ id, name, languages: ['en'], locale, gender, description, file: { path, bytes: VOICE_BYTES, sha256 } });
 
 export const PHONON_VOICES: Voice[] = [
   voice('zoey', 'Zoey', 'en-US', 'female', 'voices/NbpkqMVS3CJeq2j8.bin', '2023c0fddede488a609b911803345ebc333b406fbfb39d3444fae5c7459000db',

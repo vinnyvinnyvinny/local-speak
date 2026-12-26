@@ -6,7 +6,7 @@ import { modelByName, modelDir, voiceById } from './models.js';
 import { toPcm16 } from './wav.js';
 
 export type WorkerRequest =
-  | { type: 'speak'; text: string; model: string; voice: string; cacheDir: string }
+  | { type: 'speak'; text: string; model: string; voice: string; language: string; cacheDir: string }
   | { type: 'cancel' };
 
 export type WorkerReply =
@@ -30,7 +30,7 @@ async function speak(request: Extract<WorkerRequest, { type: 'speak' }>): Promis
     current = { model: model.name, engine: await ENGINES[model.engine](model, modelDir(model, request.cacheDir)) };
   }
   reply({ type: 'loaded' });
-  for await (const { samples, cutOff } of current.engine.speak(request.text, voice)) {
+  for await (const { samples, cutOff } of current.engine.speak(request.text, voice, request.language)) {
     if (cancelled) break;
     reply({ type: 'audio', pcm: toPcm16(samples), sampleRate: current.engine.sampleRate, cutOff });
   }

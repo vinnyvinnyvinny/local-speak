@@ -27,14 +27,17 @@ export function spellOut(text: string): string {
     .replace(/\s*@\s*/g, ' at ');
 }
 
-const ABBREVIATION = /(?:^|\s)(?:Mr|Mrs|Ms|Dr|Prof|St|Sr|Jr|vs|e\.g|i\.e|No|\p{Lu})\.$/u;
+const ABBREVIATION = /(?:^|\s)(?:Mr|Mrs|Ms|Dr|Prof|St|Sr|Jr|vs|e\.g|i\.e|No|\p{Lu}|\d{1,2})\.$/u; // the number is for dates such as 14. März
+
+// Chinese and Japanese put no space after a sentence.
+const SENTENCE_END = /(?<=[.!?…؟।]["'”’»)]*)\s+|(?<=[。！？][」』”）]*)(?![」』”）。！？])\s*/u;
 
 /** The text's sentences. Blank lines end one too, so a heading doesn't run into what follows it. */
 function sentences(text: string): string[] {
   const found: string[] = [];
   for (const paragraph of text.split(/\n\s*\n/)) {
     let current = '';
-    for (const piece of paragraph.trim().split(/(?<=[.!?…]["'”’)]*)\s+/u)) {
+    for (const piece of paragraph.trim().split(SENTENCE_END)) {
       current += (current && ' ') + piece;
       if (ABBREVIATION.test(current)) continue;
       found.push(current);
@@ -80,6 +83,6 @@ export function splitText(text: string, target: number, lengthOf: (text: string)
     const middle = Math.ceil(letters.length / 2);
     return [letters.slice(0, middle), letters.slice(middle)].flatMap(half => breakUp(half.join(''), []));
   };
-  return pack(sentences(text).flatMap(s => breakUp(s, [/(?<=[,;:])\s+/, /\s+/])), target, lengthOf)
+  return pack(sentences(text).flatMap(s => breakUp(s, [/(?<=[,;:،])\s+|(?<=[、，；：])/, /\s+/])), target, lengthOf)
     .filter(isSpeakable);
 }

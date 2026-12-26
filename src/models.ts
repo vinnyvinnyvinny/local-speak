@@ -1,6 +1,9 @@
 import { statSync } from 'fs';
 import { join } from 'path';
 import { PHONON_FILES, PHONON_REVISION, PHONON_VOICES } from './engines/phonon-files.js';
+import {
+  SUPERTONIC_FILES, SUPERTONIC_LANGUAGES, SUPERTONIC_REVISION, SUPERTONIC_VOICES,
+} from './engines/supertonic-files.js';
 
 export interface ModelFile {
   path: string;
@@ -11,9 +14,10 @@ export interface ModelFile {
 export interface Voice {
   id: string;
   name: string;
-  language: string;
-  /** Null for a character voice, which has no particular accent. */
+  languages: string[];
+  /** The accent, if it has a particular one. */
   locale: string | null;
+  /** Null for a character voice. */
   gender: string | null;
   description: string;
   file: ModelFile;
@@ -21,12 +25,15 @@ export interface Voice {
 
 export interface KnownModel {
   name: string;
-  engine: 'phonon';
+  engine: 'phonon' | 'supertonic';
   /** Where it comes from on huggingface.co. Also its folder inside the cache. */
   repo: string;
   /** The exact version to download, so that a change upstream cannot change the service. */
   revision: string;
   licence: string;
+  licence_url: string;
+  /** What people must be told before they download it, if its licence limits how it is used. */
+  restrictions: string | null;
   languages: string[];
   default_voice: string;
   voices: Voice[];
@@ -41,10 +48,27 @@ export const KNOWN_MODELS: KnownModel[] = [
     repo: 'onnx-community/phonon-31m-en-ONNX',
     revision: PHONON_REVISION,
     licence: 'Apache-2.0',
+    licence_url: 'https://www.apache.org/licenses/LICENSE-2.0',
+    restrictions: null,
     languages: ['en'],
     default_voice: 'edwin',
     voices: PHONON_VOICES,
     files: PHONON_FILES,
+  },
+  {
+    name: 'supertonic-3',
+    engine: 'supertonic',
+    repo: 'supertone-oss-archive/supertonic-3',
+    revision: SUPERTONIC_REVISION,
+    licence: 'OpenRAIL-M',
+    licence_url: `https://huggingface.co/supertone-oss-archive/supertonic-3/blob/${SUPERTONIC_REVISION}/LICENSE`,
+    restrictions: 'Its licence limits how you and anyone you share it with may use it. Among other things, you must say '
+      + 'that published speech is machine-generated, and must not impersonate people without their consent, harass or '
+      + 'deceive people, or give medical advice. Read the licence for the full list.',
+    languages: SUPERTONIC_LANGUAGES,
+    default_voice: 'f1',
+    voices: SUPERTONIC_VOICES,
+    files: SUPERTONIC_FILES,
   },
 ];
 

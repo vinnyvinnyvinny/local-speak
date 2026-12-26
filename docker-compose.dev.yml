@@ -1,0 +1,16 @@
+# For working on the code. Builds from this folder, and uses its own name, port,
+# network and models, so it can run beside an installed copy:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+name: local-speak-dev
+
+services:
+  local-speak:
+    image: local-speak:dev
+    build: .
+    ports: !override
+      - "127.0.0.1:${DEV_PORT:-9881}:9879"
+    restart: "no"
+
+networks:
+  default:
+    name: local-speak-dev

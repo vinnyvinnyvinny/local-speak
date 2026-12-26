@@ -42,18 +42,18 @@ afterEach(() => {
 
 it('downloads the pinned version of every file', async () => {
   expect(isModelDownloaded(model, cache)).toBe(false);
-  await downloadModel(model, cache, { host });
+  await downloadModel(model, cache, { host, retryMs: 1 });
   expect(isModelDownloaded(model, cache)).toBe(true);
   expect(readFileSync(pathOf('onnx/b.onnx'), 'utf-8')).toBe('second file');
 });
 
 it('fetches only missing and damaged files', async () => {
-  await downloadModel(model, cache, { host });
+  await downloadModel(model, cache, { host, retryMs: 1 });
   requested = [];
-  await downloadModel(model, cache, { host });
+  await downloadModel(model, cache, { host, retryMs: 1 });
   expect(requested).toEqual([]);
   writeFileSync(pathOf('a.json'), 'FIRST file'); // same size
-  await downloadModel(model, cache, { host });
+  await downloadModel(model, cache, { host, retryMs: 1 });
   expect(requested).toEqual(['/org/fake/resolve/abc123/a.json']);
   expect(readFileSync(pathOf('a.json'), 'utf-8')).toBe('first file');
 });
@@ -65,17 +65,24 @@ it.each<[string, RequestListener, RegExp]>([
   ['a cut connection', (_req, res) => { res.setHeader('content-length', 99); res.write('fir'); setTimeout(() => res.destroy(), 20); }, /terminated/],
 ])('keeps no file when the server sends %s', async (_name, listener, message) => {
   answer = listener;
-  await expect(downloadModel(model, cache, { host, stallMs: 100 })).rejects.toThrow(message);
+  await expect(downloadModel(model, cache, { host, stallMs: 100, retryMs: 1 })).rejects.toThrow(message);
   expect(isModelDownloaded(model, cache)).toBe(false);
   for (const { path } of model.files) {
     expect(existsSync(pathOf(path)) || existsSync(`${pathOf(path)}.part`)).toBe(false);
   }
 });
 
+it('tries a file again after a passing problem', async () => {
+  let failures = 2;
+  answer = (req, res) => (failures-- > 0 ? res.destroy() : res.end(contentFor(req.url)));
+  await downloadModel(model, cache, { host, retryMs: 1 });
+  expect(isModelDownloaded(model, cache)).toBe(true);
+});
+
 it('keeps an old file when its replacement fails', async () => {
   mkdirSync(dirname(pathOf('a.json')), { recursive: true });
   writeFileSync(pathOf('a.json'), 'old');
   answer = (_req, res) => { res.statusCode = 500; res.end(); };
-  await expect(downloadModel(model, cache, { host })).rejects.toThrow();
+  await expect(downloadModel(model, cache, { host, retryMs: 1 })).rejects.toThrow();
   expect(readFileSync(pathOf('a.json'), 'utf-8')).toBe('old');
 });

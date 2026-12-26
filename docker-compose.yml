@@ -1,0 +1,32 @@
+name: local-speak
+
+services:
+  local-speak:
+    # Pinned on purpose, so updating is a choice. See "Updating" in the README.
+    image: ghcr.io/vinnyvinnyvinny/local-speak:1.0.0
+    ports:
+      # Only this machine can connect, unless BIND_ADDRESS is changed.
+      # PORT in .env changes the host port; the container always uses 9879.
+      - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-9879}:9879"
+    volumes:
+      - models:/data/models
+    environment:
+      - SPEAK_MODEL=${SPEAK_MODEL:-}
+      - SPEAK_VOICE=${SPEAK_VOICE:-}
+      - SPEAK_MODEL_TTL=${SPEAK_MODEL_TTL:-}
+      - SPEAK_MAX_CHARS=${SPEAK_MAX_CHARS:-}
+      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-}
+    # A safety net: either model normally stays under half of this.
+    mem_limit: ${SPEAK_MEMORY_LIMIT:-2g}
+    memswap_limit: ${SPEAK_MEMORY_LIMIT:-2g}
+    # Time to finish active requests before being killed.
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+volumes:
+  models:
+
+# A fixed name, so other containers can join and call http://local-speak:9879.
+networks:
+  default:
+    name: local-speak

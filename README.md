@@ -3,10 +3,8 @@
 An HTTP API that turns text into speech on your own machine, using open-source voice models. No cloud calls and no GPU needed. The network is used only to download a model.
 
 **Port:** 9879  
-**Model:** [Phonon 31m](https://huggingface.co/onnx-community/phonon-31m-en-ONNX) (English, 42 voices)  
-**Requires:** Node.js 24 and pnpm. MP3 and Opus also need [ffmpeg](https://ffmpeg.org) to be installed
-
-This is an early version. Other languages, streaming, a browser page and a Docker image are still to come.
+**Models:** [Phonon 31m](https://huggingface.co/onnx-community/phonon-31m-en-ONNX) (default; English, 42 voices) and [Supertonic 3](https://huggingface.co/supertone-oss-archive/supertonic-3) (31 languages, 10 voices)  
+**Requires:** Docker
 
 ---
 
@@ -14,127 +12,214 @@ This is an early version. Other languages, streaming, a browser page and a Docke
 
 ### 1. Start the service
 
+In a new folder:
+
 ```bash
-pnpm install
-pnpm build
-pnpm start
+curl -fO https://raw.githubusercontent.com/vinnyvinnyvinny/local-speak/v1.0.0/docker-compose.yml
+docker compose up -d
 ```
+
+To change any [settings](#configuration), also download [.env.example](.env.example) and save it as `.env`.
 
 ### 2. Download the model (once, about 65 MB)
 
-```bash
-curl -X POST http://localhost:9879/models/phonon-31m/pull
-```
-
-Then check progress until `downloading` is `false`. If it failed, `download_error` says why:
+Click **Download** in the browser page at [http://localhost:9879](http://localhost:9879), or run:
 
 ```bash
-curl http://localhost:9879/models
+docker compose exec local-speak speak pull phonon-31m
 ```
 
-Running the same `pull` again resumes a failed download. It also checks a finished one, and replaces any damaged files.
+The model is kept in a Docker volume, so this is only needed once. No Hugging Face account is needed.
 
 ### 3. Turn text into speech
+
+Use the browser page to try voices, listen and save audio. Or run:
 
 ```bash
 curl http://localhost:9879/speak \
   -H 'Content-Type: application/json' \
-  -d '{"text": "Your report is ready."}' \
-  -o speech.wav
+  -d '{"text": "Your report is ready.", "format": "mp3"}' \
+  -o speech.mp3
 ```
-
-For an MP3, add `"format": "mp3"`. The [command line](#command-line) can do all of this too.
 
 ---
 
-## API
+## Models
+
+| | Phonon 31m | Supertonic 3 |
+|---|---|---|
+| Name | `phonon-31m` | `supertonic-3` |
+| Languages | English | 31, listed by `GET /models` |
+| Voices | 42, including 12 characters | 10, which all speak every language |
+| Download | 65 MB | 401 MB |
+| Licence | Apache 2.0 | OpenRAIL-M, which limits use |
+
+Phonon is the default. For another language, download Supertonic and name it in the request:
+
+```bash
+docker compose exec local-speak speak pull supertonic-3
+curl http://localhost:9879/speak \
+  -H 'Content-Type: application/json' \
+  -d '{"text": "Ihr Bericht ist fertig.", "model": "supertonic-3", "language": "de", "format": "mp3"}' \
+  -o bericht.mp3
+```
+
+**Read [Supertonic's licence](https://huggingface.co/supertone-oss-archive/supertonic-3/blob/main/LICENSE) before using it.** Among other things, you must say that published speech is machine-generated, and must not impersonate people without their consent, harass or deceive people, or give medical advice. If you let others use Supertonic through this service, the same limits apply to them, and you must tell them so.
+
+Supertonic's authors no longer maintain it. It misreads some long numbers, so the service writes out amounts, decimals and numbers from 1,000 in words first. It can't do that in Bulgarian, Estonian, Slovak or Slovenian: write those numbers as words yourself.
+
+On a laptop-class processor with two cores (Intel i3-10110U), both models speak about three times faster than real time.
+
+---
+
+## API overview
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
+| `/` | GET | Browser page |
 | `/speak` | POST | Turn text into an audio file |
-| `/voices` | GET | Voices, with accent, gender and description. `?model=` limits it to one model |
-| `/health` | GET | Version, and the model in memory |
-| `/status` | GET | `idle`, `loading` or `speaking`, and how many requests are waiting |
+| `/voices` | GET | Voices, with accent, gender and description |
 | `/models` | GET | Models, with size, licence and download state |
 | `/models/:name/pull` | POST | Download or repair a model |
 | `/models/:name` | DELETE | Remove a downloaded model |
 | `/models/unload` | POST | Free the model's memory now |
+| `/health` | GET | Version, and the model in memory |
+| `/status` | GET | What the service is doing, and how many requests are waiting |
 
-### Fields for `/speak`
+Full API reference: [API.md](API.md)
+
+### Key fields for `/speak`
 
 | Field | Default | Notes |
 |-------|---------|-------|
-| `text` | required | Up to `SPEAK_MAX_CHARS` characters |
-| `model` | `SPEAK_MODEL` | A name from `GET /models` |
-| `voice` | `SPEAK_VOICE` | An `id` from `GET /voices`, such as `edwin`, `easton` or `hugh` |
-| `language` | `en` | Refused if the model doesn't speak it |
-| `format` | `wav` | `wav` (16-bit), `mp3` (64 kbit/s) or `opus` (32 kbit/s, in an Ogg file). All have one channel |
-
-The response body is the audio. `X-Speak-Model`, `X-Speak-Voice` and `X-Speak-Duration-Ms` describe it. The same text sounds slightly different each time.
-
-Requests are spoken one at a time, in order. If the client disconnects, its request is dropped.
-
-Errors are JSON, with a message in `error` and a fixed name in `code`:
-
-```json
-{ "error": "Model phonon-31m is not downloaded. Run POST /models/phonon-31m/pull first.", "code": "model_not_downloaded" }
-```
-
----
-
-## Command line
-
-Run these from this folder. All but `start` need the service to be running, and use the same [settings](#configuration) to find it.
-
-```bash
-pnpm speak start
-pnpm speak health
-pnpm speak models
-pnpm speak pull phonon-31m
-pnpm speak voices
-pnpm speak say "Your report is ready." -o report.mp3 --voice hugh
-```
-
-The file's ending sets the format. Without any text, `say` reads it from standard input:
-
-```bash
-pnpm speak say -o notes.opus < notes.txt
-```
+| `text` | required | Up to 10,000 characters |
+| `voice` | `edwin` | An `id` from `GET /voices` |
+| `model` | `phonon-31m` | A name from `GET /models` |
+| `language` | `en` | A code such as `de` |
+| `format` | `wav` | `wav`, `mp3`, `opus` or `pcm` |
+| `stream` | `false` | Send audio as it is made. Only for `mp3` and `pcm` |
 
 ---
 
 ## Configuration
 
-Set these as environment variables, or copy [.env.example](.env.example) to `.env` and start with `node --env-file=.env dist/index.js`.
+Copy `.env.example` to `.env` and edit as needed, then run `docker compose up -d` to apply:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `PORT` | `9879` | Port to listen on |
-| `HOST` | `127.0.0.1` | Address to listen on. `0.0.0.0` lets other devices in |
+| `PORT` | `9879` | Service port (the host port with Docker) |
+| `BIND_ADDRESS` | `127.0.0.1` | Host address to listen on, with Docker |
+| `HOST` | `127.0.0.1` | The same, without Docker |
 | `ALLOWED_HOSTS` | — | Extra host names to accept, comma-separated |
 | `SPEAK_MODEL` | `phonon-31m` | Default model |
-| `SPEAK_VOICE` | the model's own (`edwin`) | Default voice |
+| `SPEAK_VOICE` | the model's own | Default voice: `edwin` for Phonon, `f1` for Supertonic |
 | `SPEAK_MODEL_TTL` | `300` | Seconds to keep an idle model in memory. `0` unloads it after each request, `-1` never does |
 | `SPEAK_MAX_CHARS` | `10000` | Longest text accepted |
-| `SPEAK_CACHE_DIR` | `~/.local-speak/models` | Where models are kept |
+| `SPEAK_CACHE_DIR` | `~/.local-speak/models` | Where models are kept; without Docker only |
+| `SPEAK_MEMORY_LIMIT` | `2g` | Memory limit, with Docker |
+
+---
+
+## Running it
+
+```bash
+docker compose ps        # is it healthy?
+docker compose logs -t   # errors, refused requests, and requests over 10 seconds
+docker compose down      # stop; the models are kept
+```
+
+The text you send is never logged, and ONNX Runtime's usage reports to Microsoft are turned off. Stopping waits up to 25 seconds for active requests to finish.
+
+## Updating
+
+`docker-compose.yml` names an exact version, so nothing changes until you choose to update. The [changelog](CHANGELOG.md) says what is different.
+
+To update, download `docker-compose.yml` from the new version's tag, as in step 1, and run `docker compose up -d`.
+
+---
+
+## Network access
 
 There is no login. By default only this machine can connect, and web pages on other sites are refused.
 
-The text you send is never logged.
+### From another container
+
+| Docker setup | What to do | URL |
+|---|---|---|
+| Docker Desktop | Nothing | `http://host.docker.internal:9879` |
+| Docker Engine on Linux | Download [docker-compose.linux.yml](docker-compose.linux.yml) next to `docker-compose.yml`, then uncomment `COMPOSE_FILE` in `.env` | `http://host.docker.internal:9879` |
+| Any | Attach the calling container to the `local-speak` network | `http://local-speak:9879` |
+
+On Docker Engine, the calling container also needs `--add-host host.docker.internal:host-gateway` (`extra_hosts` in Compose). If your bridge address isn't `172.17.0.1`, set `DOCKER_BRIDGE_IP` to the result of:
+
+```bash
+docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}'
+```
+
+A host firewall such as `ufw` may also need to allow containers to reach the port. The `local-speak` network avoids all of this.
+
+### From another device
+
+Set `BIND_ADDRESS=0.0.0.0` and leave `COMPOSE_FILE` commented out, as that address already covers the bridge. Anyone on your network can then use the service and delete models. To connect by name rather than IP address, add the name to `ALLOWED_HOSTS`.
+
+---
+
+## Without Docker
+
+Needs Node.js 24 and pnpm 11. MP3 and Opus also need [ffmpeg](https://ffmpeg.org) to be installed.
+
+```bash
+pnpm install
+pnpm build
+pnpm speak start
+```
+
+`start` runs until you press Ctrl+C. In another terminal, in the same folder:
+
+```bash
+pnpm speak pull phonon-31m
+pnpm speak voices
+pnpm speak say "Your report is ready." -o report.mp3 --voice hugh
+pnpm speak say -o notes.opus < notes.txt
+```
+
+The file's ending sets the format. `pnpm speak --help` lists every command.
 
 ---
 
 ## Development
 
 ```bash
+pnpm install
 pnpm dev    # run from source
 pnpm test
 ```
 
-Tests that need the real model are skipped unless it is in `~/.local-speak/models`, or the folder named by `SPEAK_CACHE_DIR`.
+Tests that need a real model are skipped unless it is in `~/.local-speak/models`, or the folder named by `SPEAK_CACHE_DIR`.
+
+To run your changes in Docker beside an installed copy, on port 9881:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+```
+
+To check an image, including whether its speech can be understood:
+
+```bash
+scripts/smoke-test.sh local-speak:dev
+```
+
+This downloads about 1.1 GB of models, and needs `jq`.
+
+### Releasing
+
+1. Set the new version in `package.json`, `docker-compose.yml` and the README's download link, and describe it in `CHANGELOG.md`. `scripts/check-version.sh` says if one is missing.
+2. Once that is on `main` and its checks pass, push a matching tag such as `v1.0.1`.
+
+GitHub then tests the image on Intel/AMD and ARM, and publishes it only if both pass.
 
 ---
 
 ## Licence
 
-[MIT](LICENSE). Models are downloaded separately, under their own licences: `GET /models` shows each one. Phonon 31m is Apache 2.0.
+[MIT](LICENSE). Models are downloaded separately, under their own licences: Phonon 31m is Apache 2.0, and Supertonic 3 is OpenRAIL-M, which limits how it may be used. Work by others included here, and in the Docker image, is listed in [the notices](THIRD-PARTY-NOTICES.txt).

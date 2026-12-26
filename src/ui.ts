@@ -1,0 +1,333 @@
+/** The page at /. Its script avoids backquotes, so nothing in it needs escaping here. */
+export const UI_HTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local Speech Service</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f8f9fb, #0f172a);
+  --surface: light-dark(#ffffff, #1e293b);
+  --field: light-dark(#ffffff, #0f172a);
+  --border: light-dark(#cbd5e1, #475569);
+  --text: light-dark(#1a202c, #f1f5f9);
+  --muted: light-dark(#5a6577, #a3b1c6);
+  --link: light-dark(#4338ca, #a5b4fc);
+  --danger: light-dark(#b91c1c, #fca5a5);
+  --success: #10b981;
+  --primary: #4f46e5;
+  --primary-dark: #4338ca;
+}
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+body {
+  font: 15px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background: var(--bg); color: var(--text); padding: 28px 16px;
+}
+main, header { max-width: 660px; margin: 0 auto; }
+header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
+h1 { font-size: 19px; }
+h2 { font-size: 15px; margin-bottom: 12px; }
+.muted, label { color: var(--muted); font-size: 13px; }
+#status::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; background: var(--border); }
+#status.ok::before { background: var(--success); }
+#status.err::before { background: var(--danger); }
+section { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px; margin-bottom: 14px; }
+.model { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.model + .model { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+a { color: var(--link); }
+textarea, select {
+  width: 100%; font: inherit; color: var(--text); background: var(--field);
+  border: 1px solid var(--border); border-radius: 7px; padding: 9px 10px;
+}
+textarea { min-height: 130px; resize: vertical; display: block; margin-top: 4px; }
+select { margin-top: 4px; }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.row { display: flex; gap: 12px; margin-top: 12px; }
+.row label { flex: 1; min-width: 0; }
+.between { display: flex; justify-content: space-between; }
+#description { margin: 8px 0 14px; min-height: 3em; }
+button, .button {
+  font: inherit; font-weight: 600; border-radius: 7px; padding: 8px 16px; cursor: pointer; white-space: nowrap;
+  border: 1px solid var(--border); background: transparent; color: inherit; text-decoration: none; display: inline-block;
+}
+button.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+button.primary:hover:not(:disabled) { background: var(--primary-dark); }
+button:disabled { opacity: .5; cursor: not-allowed; }
+.actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.error { color: var(--danger); font-size: 14px; }
+#error { margin-top: 12px; }
+#result { margin-top: 14px; }
+audio { width: 100%; display: block; margin-bottom: 10px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Local Speech Service</h1>
+  <span id="status" class="muted" role="status">Connecting…</span>
+</header>
+<main>
+  <section>
+    <h2>Models</h2>
+    <div id="models" class="muted">Loading…</div>
+  </section>
+  <section>
+    <h2>Speak</h2>
+    <label for="text" class="between"><span>Text</span><span id="count"></span></label>
+    <textarea id="text">Hello! This is a voice running entirely on your own machine.</textarea>
+    <div class="row">
+      <label>Model <select id="model"></select></label>
+      <label id="languageField">Language <select id="language"></select></label>
+    </div>
+    <div class="row">
+      <label>Voice <select id="voice"></select></label>
+      <label>Format
+        <select id="format"><option value="mp3">MP3</option><option value="opus">Opus</option><option value="wav">WAV</option></select>
+      </label>
+    </div>
+    <p id="description" class="muted"></p>
+    <div class="actions">
+      <button id="speak" class="primary" disabled>Speak</button>
+      <button id="stop" hidden>Stop</button>
+      <span id="progress" class="muted" role="status"></span>
+    </div>
+    <p id="error" class="error" role="alert" hidden></p>
+    <div id="result" hidden>
+      <audio id="player" controls></audio>
+      <a id="save" class="button" hidden>Save</a>
+    </div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const languageNames = new Intl.DisplayNames(['en'], { type: 'language' });
+const TYPES = { mp3: 'audio/mpeg', opus: 'audio/ogg', wav: 'audio/wav' };
+let models = [];
+let voices = [];
+let maxChars = Infinity;
+let job = null; // the request being spoken
+let playerUrl = '';
+let saveUrl = '';
+
+function element(tag, properties, children) {
+  const el = Object.assign(document.createElement(tag), properties);
+  el.append(...(children || []));
+  return el;
+}
+
+async function api(path, options) {
+  let response;
+  try {
+    response = await fetch(path, options);
+  } catch (err) {
+    if (err.name === 'AbortError') throw err;
+    throw new Error('Could not reach the service. Is it still running?');
+  }
+  if (!response.ok) {
+    const answer = await response.json().catch(() => ({}));
+    throw new Error(answer.error || 'The service answered ' + response.status);
+  }
+  return response;
+}
+
+function showError(message) {
+  $('error').textContent = message;
+  $('error').hidden = !message;
+}
+
+// ── Models ──────────────────────────────────────────────────────────────────
+
+function currentModel() {
+  return models.find(m => m.name === $('model').value);
+}
+
+function showModels() {
+  $('models').className = '';
+  $('models').replaceChildren(...models.map(m => {
+    const state = m.downloading ? 'Downloading…' : m.downloaded ? 'Downloaded' : 'Not downloaded';
+    const details = element('div', { className: 'muted' }, [
+      m.size_mb + ' MB · ' + m.voices + ' voices · ' + (m.languages.length > 1 ? m.languages.length + ' languages' : languageNames.of(m.languages[0])) + ' · ',
+      element('a', { href: m.licence_url, target: '_blank', rel: 'noopener', textContent: m.licence + ' licence' }), ' · ',
+      element('a', { href: m.source, target: '_blank', rel: 'noopener', textContent: 'source' }), ' · ' + state,
+    ]);
+    const info = element('div', {}, [element('strong', { textContent: m.name }), details]);
+    if (m.restrictions) info.append(element('div', { className: 'muted', textContent: m.restrictions }));
+    if (m.download_error) info.append(element('div', { className: 'error', textContent: 'Download failed: ' + m.download_error }));
+    const canDownload = !m.downloading && (!m.downloaded || m.download_error);
+    return element('div', { className: 'model' }, canDownload || m.downloading
+      ? [info, element('button', { textContent: m.download_error ? 'Try again' : 'Download', disabled: m.downloading, onclick: () => pull(m.name) })]
+      : [info]);
+  }));
+}
+
+async function pull(name) {
+  showError('');
+  try {
+    await api('/models/' + encodeURIComponent(name) + '/pull', { method: 'POST' });
+  } catch (err) {
+    showError(err.message);
+  }
+  await refresh();
+}
+
+let shownModels = '';
+async function refresh() {
+  try {
+    const answer = await (await api('/models')).json();
+    models = answer.models;
+    maxChars = answer.max_chars;
+    // Redrawing only on a change keeps keyboard focus where it is.
+    if (JSON.stringify(models) !== shownModels) showModels();
+    shownModels = JSON.stringify(models);
+    if (!voices.length) await loadChoices(answer.default);
+    $('status').className = 'muted ok';
+    $('status').textContent = 'Running';
+  } catch {
+    $('status').className = 'muted err';
+    $('status').textContent = 'Not reachable';
+  }
+  updateControls();
+}
+
+async function keepRefreshing() {
+  await refresh();
+  setTimeout(keepRefreshing, models.some(m => m.downloading) ? 1000 : 5000);
+}
+
+// ── Choices ─────────────────────────────────────────────────────────────────
+
+async function loadChoices(defaultModel) {
+  const answer = await (await api('/voices')).json();
+  $('model').replaceChildren(...models.map(m => element('option', { value: m.name, textContent: m.name + (m.name === defaultModel ? ' – default' : '') })));
+  $('model').value = defaultModel;
+  voices = answer.voices;
+  showChoices();
+}
+
+/** Offers the chosen model's languages and voices. */
+function showChoices() {
+  const model = currentModel();
+  const languages = model.languages.map(code => element('option', { value: code, textContent: languageNames.of(code) }));
+  $('language').replaceChildren(...languages.sort((a, b) => a.textContent.localeCompare(b.textContent)));
+  $('language').value = model.languages[0];
+  $('languageField').hidden = languages.length < 2;
+
+  const own = voices.filter(v => v.model === model.name);
+  const groups = new Map();
+  for (const v of own) {
+    const accent = { 'en-US': 'American', 'en-GB': 'British' }[v.locale] || v.locale || (v.gender ? 'Any accent' : 'Characters');
+    if (!groups.has(accent)) groups.set(accent, element('optgroup', { label: accent }));
+    const label = v.name + (v.gender ? ' (' + v.gender + ')' : '') + (v.default ? ' – default' : '');
+    groups.get(accent).append(element('option', { value: v.id, textContent: label }));
+  }
+  $('voice').replaceChildren(...groups.values());
+  $('voice').value = own.find(v => v.default).id;
+  describeVoice();
+  updateControls();
+}
+
+function describeVoice() {
+  $('description').textContent = voices.find(v => v.model === $('model').value && v.id === $('voice').value).description;
+}
+
+// ── Speaking ────────────────────────────────────────────────────────────────
+
+function updateControls() {
+  const length = $('text').value.length;
+  const model = currentModel();
+  $('count').textContent = length.toLocaleString() + (maxChars < Infinity ? ' / ' + maxChars.toLocaleString() : '') + ' characters';
+  $('count').className = length > maxChars ? 'error' : '';
+  $('speak').disabled = Boolean(job) || !model || !model.downloaded || !$('text').value.trim() || length > maxChars;
+  $('stop').hidden = !job;
+  if (!job) $('progress').textContent = model && !model.downloaded ? 'Download the model first.' : '';
+}
+
+function play(url) {
+  const old = playerUrl;
+  playerUrl = url;
+  $('player').src = url;
+  if (old) URL.revokeObjectURL(old);
+  // Browsers may refuse to start sound by themselves. The play button still works.
+  $('player').play().catch(() => {});
+}
+
+/** Plays MP3 pieces as they arrive. Returns null in a browser that can't. */
+function livePlayer() {
+  if (!window.MediaSource || !MediaSource.isTypeSupported(TYPES.mp3)) return null;
+  const source = new MediaSource();
+  const opened = new Promise(resolve => source.addEventListener('sourceopen', () => resolve(source.addSourceBuffer(TYPES.mp3)), { once: true }));
+  play(URL.createObjectURL(source));
+  return {
+    async add(piece) {
+      const target = await opened;
+      const added = new Promise((resolve, reject) => {
+        target.addEventListener('updateend', resolve, { once: true });
+        target.addEventListener('error', () => reject(new Error('The browser could not play this audio')), { once: true });
+      });
+      target.appendBuffer(piece);
+      await added;
+    },
+    async finish() {
+      await opened;
+      if (source.readyState === 'open') source.endOfStream();
+    },
+  };
+}
+
+async function speak() {
+  const format = $('format').value;
+  const voice = $('voice').value;
+  const thisJob = job = new AbortController();
+  showError('');
+  $('player').pause();
+  $('save').hidden = true;
+  $('progress').textContent = 'Preparing…';
+  updateControls();
+  // Set up during the click, which is when browsers allow sound to start.
+  const live = format === 'mp3' ? livePlayer() : null;
+  $('result').hidden = !live;
+  let playable = Boolean(live);
+  const pieces = [];
+  try {
+    const response = await api('/speak', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: $('text').value, model: $('model').value, language: $('language').value, voice, format, stream: Boolean(live) }),
+      signal: thisJob.signal,
+    });
+    const reader = response.body.getReader();
+    for (let part = await reader.read(); !part.done; part = await reader.read()) {
+      pieces.push(part.value);
+      $('progress').textContent = 'Speaking…';
+      // If the live player gives up, the whole clip still plays at the end.
+      if (playable) await live.add(part.value).catch(() => { playable = false; });
+    }
+    if (playable) await live.finish();
+    const blob = new Blob(pieces, { type: TYPES[format] });
+    if (!playable) play(URL.createObjectURL(blob));
+    if (saveUrl) URL.revokeObjectURL(saveUrl);
+    saveUrl = URL.createObjectURL(blob);
+    Object.assign($('save'), { href: saveUrl, download: voice + '.' + format, textContent: 'Save ' + format.toUpperCase(), hidden: false });
+    $('result').hidden = false;
+  } catch (err) {
+    $('player').pause();
+    $('result').hidden = true;
+    if (err.name !== 'AbortError') showError(pieces.length ? 'The speech broke off before the end. Try again.' : err.message);
+  } finally {
+    job = null;
+    updateControls();
+  }
+}
+
+$('text').addEventListener('input', updateControls);
+$('model').addEventListener('change', showChoices);
+$('voice').addEventListener('change', describeVoice);
+$('speak').addEventListener('click', speak);
+$('stop').addEventListener('click', () => job && job.abort());
+keepRefreshing();
+</script>
+</body>
+</html>`;
