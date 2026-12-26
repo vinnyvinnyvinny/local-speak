@@ -340,8 +340,10 @@ describe('added voices', () => {
     expect(speak.mock.calls[1][0].voice).toBe('anna');
     expect(openAi.statusCode).toBe(200);
 
-    config.cloning = false; // people can still remove their voice
+    config.cloning = false; // people can still see and remove their voice
+    expect((await server.inject('/voices')).json().stored.map((v: { id: string }) => v.id)).toEqual(['anna']);
     expect((await server.inject({ method: 'DELETE', url: '/voices/anna' })).json()).toEqual({ status: 'deleted', voice: 'anna' });
+    expect((await server.inject('/voices')).json().stored).toEqual([]);
     expect(loaded).toBeNull(); // nor is it left in memory
     expect((await server.inject({ method: 'DELETE', url: '/voices/anna' })).json().code).toBe('unknown_voice');
     expect((await server.inject({ method: 'DELETE', url: '/voices/hugh' })).json().code).toBe('unknown_voice');

@@ -187,13 +187,16 @@ Lists voices. `?model=phonon-31m` limits it to one model.
       "default_for": ["en"],
       "added": false
     }
+  ],
+  "stored": [
+    { "id": "anna", "name": "Anna", "added_at": "2026-12-26T12:00:00.000Z", "consent": "mine" }
   ]
 }
 ```
 
 `locale` is the accent, or `null` if it has no particular one. `gender` is `null` for character voices. `default` marks the voice each model uses when a request names none. ZONOS3-Mini's voices carry their accent into other languages, so it has a different default for most of them: `default_for` lists the languages each voice is used for.
 
-`added` marks voices people have added. Each is listed once for every model that can speak in it, and only while `SPEAK_CLONING` is on.
+`added` marks voices people have added. Each is listed once for every model that can speak in it, and only while `SPEAK_CLONING` is on. `stored` lists every added voice once, even when it is off, so that people can see what is kept and delete it.
 
 ---
 
@@ -306,7 +309,7 @@ Frees the model's memory now, after the current request. The next request loads 
 ### GET /health
 
 ```json
-{ "status": "ok", "version": "1.3.0", "loaded_model": null }
+{ "status": "ok", "version": "1.3.1", "loaded_model": null }
 ```
 
 `loaded_model` is `null` until the first request, and again after `SPEAK_MODEL_TTL` idle seconds.

@@ -23,6 +23,7 @@ export const UI_HTML = `<!DOCTYPE html>
 }
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
+#storedVoices { margin: 10px 0; }
 body {
   font: 15px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   background: var(--bg); color: var(--text); padding: 28px 16px;
@@ -107,19 +108,18 @@ audio { width: 100%; display: block; margin-bottom: 10px; }
   <section>
     <h2>Your voices</h2>
     <p id="cloningOff" class="muted" hidden>The pocket-tts and zonos3-mini models can speak in a voice copied from a recording. That is turned off. To turn it on, set <code>SPEAK_CLONING=true</code> and restart the service.</p>
-    <div id="cloningOn" hidden>
-      <p class="muted">Copy a voice from a recording, then choose a pocket-tts model or zonos3-mini above to speak with it. The recording stays on the computer running this service.</p>
-      <div id="addedVoices"></div>
-      <form id="addVoice">
-        <div class="row">
-          <label>Name <input type="text" id="voiceName" maxlength="60" required></label>
-          <label>Recording, 10 to 15 seconds of clear speech<br><input type="file" id="recording" accept="audio/*,video/mp4,video/webm" required></label>
-        </div>
-        <fieldset id="consent"><legend>Whose voice is it? Only copy a voice with its owner's consent.</legend></fieldset>
-        <div class="actions"><button id="add" class="primary">Add voice</button><span id="voiceProgress" class="muted" role="status"></span></div>
-        <p id="voiceError" class="error" role="alert" hidden></p>
-      </form>
-    </div>
+    <p id="cloningOn" class="muted" hidden>Copy a voice from a recording, then choose a pocket-tts model or zonos3-mini above to speak with it. The recording stays on the computer running this service.</p>
+    <p id="stillStored" class="muted" hidden>These voices can't be used while it is off, but their recordings are still stored. You can delete them here.</p>
+    <div id="storedVoices"></div>
+    <form id="addVoice" hidden>
+      <div class="row">
+        <label>Name <input type="text" id="voiceName" maxlength="60" required></label>
+        <label>Recording, 10 to 15 seconds of clear speech<br><input type="file" id="recording" accept="audio/*,video/mp4,video/webm" required></label>
+      </div>
+      <fieldset id="consent"><legend>Whose voice is it? Only copy a voice with its owner's consent.</legend></fieldset>
+      <div class="actions"><button id="add" class="primary">Add voice</button><span id="voiceProgress" class="muted" role="status"></span></div>
+    </form>
+    <p id="voiceError" class="error" role="alert" hidden></p>
   </section>
 </main>
 <script>
@@ -128,6 +128,7 @@ const languageNames = new Intl.DisplayNames(['en'], { type: 'language' });
 const TYPES = { mp3: 'audio/mpeg', opus: 'audio/ogg', wav: 'audio/wav' };
 let models = [];
 let voices = [];
+let stored = []; // the added voices, which can be deleted even when they can't be used
 let maxChars = Infinity;
 let job = null; // the request being spoken
 let playerUrl = '';
@@ -226,11 +227,11 @@ async function keepRefreshing() {
 // ── Choices ─────────────────────────────────────────────────────────────────
 
 async function loadChoices(defaultModel) {
-  voices = (await (await api('/voices')).json()).voices;
+  ({ voices, stored } = await (await api('/voices')).json());
   $('model').replaceChildren(...models.map(m => element('option', { value: m.name, textContent: m.name + (m.name === defaultModel ? ' – default' : '') })));
   $('model').value = defaultModel;
   showChoices();
-  showAddedVoices();
+  showStoredVoices();
 }
 
 /** Offers the chosen model's languages and voices. */
@@ -271,27 +272,23 @@ function describeVoice() {
 
 function showCloning({ cloning, consent }) {
   $('cloningOff').hidden = cloning;
-  $('cloningOn').hidden = !cloning;
+  $('cloningOn').hidden = $('addVoice').hidden = !cloning;
   if (!cloning || $('consent').children.length > 1) return;
   $('consent').append(...Object.entries(consent).map(([value, meaning]) =>
     element('label', {}, [element('input', { type: 'radio', name: 'consent', value, required: true }), ' ' + meaning])));
 }
 
-/** The added voices, once each: they are listed under every model that can use them. */
-function addedVoices() {
-  return [...new Map(voices.filter(v => v.added).map(v => [v.id, v])).values()];
-}
-
-function showAddedVoices() {
-  $('addedVoices').replaceChildren(...addedVoices().map(v => element('div', { className: 'model' }, [
-    element('div', {}, [element('strong', { textContent: v.name }), element('div', { className: 'muted', textContent: v.description })]),
+function showStoredVoices() {
+  $('stillStored').hidden = $('cloningOff').hidden || !stored.length;
+  $('storedVoices').replaceChildren(...stored.map(v => element('div', { className: 'model' }, [
+    element('div', {}, [element('strong', { textContent: v.name }), element('div', { className: 'muted', textContent: 'Added on ' + v.added_at.slice(0, 10) + '.' })]),
     element('button', { textContent: 'Delete', onclick: () => removeVoice(v) }),
   ])));
 }
 
 async function reloadVoices(select) {
-  voices = (await (await api('/voices')).json()).voices;
-  showAddedVoices();
+  ({ voices, stored } = await (await api('/voices')).json());
+  showStoredVoices();
   const [language, voice] = [$('language').value, select || $('voice').value];
   showChoices();
   $('language').value = language;

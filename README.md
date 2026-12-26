@@ -15,7 +15,7 @@ An HTTP API that turns text into speech on your own machine, using open-source v
 In a new folder:
 
 ```bash
-curl -fO https://raw.githubusercontent.com/vinnyvinnyvinny/local-speak/v1.3.0/docker-compose.yml
+curl -fO https://raw.githubusercontent.com/vinnyvinnyvinny/local-speak/v1.3.1/docker-compose.yml
 docker compose up -d
 ```
 
@@ -126,7 +126,7 @@ These are the `pocket-tts` models:
 
 On the small laptop above, the small models speak about twice as fast as real time, but the large ones are slower than real time, so they need a faster processor to play as they speak. Small Spanish sometimes gets a word wrong, so use the large one if you can.
 
-Recordings stay on the computer running the service, in a folder only it can read. Deleting a voice deletes its recording and everything learned from it.
+Recordings stay on the computer running the service, in a folder only it can read. Deleting a voice, in the browser page or with `speak remove-voice`, deletes its recording and everything learned from it. You can do that even after turning `SPEAK_CLONING` off.
 
 Pocket TTS is made by [Kyutai](https://huggingface.co/kyutai/pocket-tts) and licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), so credit them if you share the models or build on them. They forbid any illegal, harmful or deceptive use, including copying or impersonating a voice without the speaker's explicit and lawful consent, and presenting generated speech as a genuine recording. [Read their terms](https://huggingface.co/kyutai/pocket-tts) before using it.
 

@@ -300,8 +300,13 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
     // A parameter given twice arrives as a list; use the last, as if it replaced the others.
     const name = [(request.query as Record<string, string | string[]>)['model'] ?? []].flat().at(-1);
     const models = name ? [modelForRequest(name)] : KNOWN_MODELS;
-    const added = config.cloning ? await voices.list() : [];
-    return { voices: models.flatMap(m => [...m.voices, ...(m.clones ? added : [])].map(v => describeVoice(v, m, config))) };
+    const stored = await voices.list();
+    const usable = config.cloning ? stored : [];
+    return {
+      voices: models.flatMap(m => [...m.voices, ...(m.clones ? usable : [])].map(v => describeVoice(v, m, config))),
+      // Even when cloning is off, so that people can see what is kept and delete it.
+      stored,
+    };
   });
 
   server.post('/voices', async (request, reply) => {

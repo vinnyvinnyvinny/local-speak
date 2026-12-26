@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1
+
+- Added voices can be seen and deleted in the browser page after `SPEAK_CLONING` is turned off. Before, the page hid them, although their recordings were still stored. `speak voices` and `GET /voices` list them too, the latter in a new `stored` field.
+
 ## 1.3.0
 
 - **ZONOS3-Mini**, a larger model for faster computers, with up to 43 languages, 27 voices, and voices you copy. It picks a voice to suit each language. Some languages work less well, or couldn't be tested: see the README. It runs in a program of its own, which is downloaded with it. `SPEAK_ZONOS_PROGRAM` and `SPEAK_ZONOS_GPU` let you use your own build and a graphics card.

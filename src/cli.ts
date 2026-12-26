@@ -144,7 +144,7 @@ program
   .description('List voices')
   .option('-m, --model <model>', 'only this model\'s voices')
   .action(async ({ model }: { model?: string }) => {
-    const { voices } = await getJson<{ voices: { id: string; model: string; locale: string | null; gender: string | null; description: string; default: boolean; added: boolean }[] }>(
+    const { voices, stored } = await getJson<{ stored: AddedVoice[]; voices: { id: string; model: string; locale: string | null; gender: string | null; description: string; default: boolean; added: boolean }[] }>(
       `/voices${model ? `?model=${encodeURIComponent(model)}` : ''}`);
     const width = Math.max(...voices.map(v => v.id.length));
     let shown = '';
@@ -153,6 +153,11 @@ program
       shown = v.model;
       const kind = [v.locale, v.gender].filter(Boolean).join(' ') || (v.added ? 'added' : 'character');
       console.log(`  ${v.id.padEnd(width)}  ${kind.padEnd(12)}  ${v.default ? '(default) ' : ''}${v.description}`);
+    }
+    // Listed above for each model that can use them, unless copying voices is off.
+    if (!model && stored.length && !voices.some(v => v.added)) {
+      console.log(`\nStored, but can't be used while SPEAK_CLONING is off. To delete one: speak remove-voice <voice>`);
+      for (const v of stored) console.log(`  ${v.id}`);
     }
   });
 
