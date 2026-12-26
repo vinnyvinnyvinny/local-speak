@@ -309,7 +309,7 @@ Frees the model's memory now, after the current request. The next request loads 
 ### GET /health
 
 ```json
-{ "status": "ok", "version": "1.3.1", "loaded_model": null }
+{ "status": "ok", "version": "1.4.0", "loaded_model": null }
 ```
 
 `loaded_model` is `null` until the first request, and again after `SPEAK_MODEL_TTL` idle seconds.

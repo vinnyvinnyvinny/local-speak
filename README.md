@@ -15,7 +15,7 @@ An HTTP API that turns text into speech on your own machine, using open-source v
 In a new folder:
 
 ```bash
-curl -fO https://raw.githubusercontent.com/vinnyvinnyvinny/local-speak/v1.3.1/docker-compose.yml
+curl -fO https://raw.githubusercontent.com/vinnyvinnyvinny/local-speak/v1.4.0/docker-compose.yml
 docker compose up -d
 ```
 
@@ -97,7 +97,7 @@ The `pocket-tts` models and `zonos3-mini` speak in a voice copied from a short r
 
 1. Set `SPEAK_CLONING=true` in `.env` and run `docker compose up -d`. It is off by default because there is no login: anyone who can reach the service can add voices and speak with them.
 2. Download a model, such as `pocket-tts-en`, in the browser page or with `speak pull`.
-3. Add a voice in the browser page under **Your voices**, or run:
+3. Add a voice in the browser page under **Your voices**, from a file or your microphone, or run:
 
    ```bash
    curl http://localhost:9879/voices -F name=Anna -F consent=mine -F recording=@anna.m4a
@@ -114,6 +114,8 @@ The `pocket-tts` models and `zonos3-mini` speak in a voice copied from a short r
    ```
 
 Use 10 to 15 seconds of clear speech (the rest is ignored) with little background noise, in the language you want it to speak. The result resembles the speaker, but isn't a perfect copy.
+
+Browsers allow the microphone only at `http://localhost` or over HTTPS. If you open the page from another device by its IP address, choose a file instead.
 
 These are the `pocket-tts` models:
 

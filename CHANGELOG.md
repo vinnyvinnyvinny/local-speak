@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.0
+
+- You can record a voice to copy with your microphone, in the browser page, and listen to it before you add it. Browsers allow this only at `http://localhost` or over HTTPS.
+
 ## 1.3.1
 
 - Added voices can be seen and deleted in the browser page after `SPEAK_CLONING` is turned off. Before, the page hid them, although their recordings were still stored. `speak voices` and `GET /voices` list them too, the latter in a new `stored` field.

@@ -24,6 +24,7 @@ export const UI_HTML = `<!DOCTYPE html>
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
 #storedVoices { margin: 10px 0; }
+#recordRow { margin: 12px 0; }
 body {
   font: 15px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   background: var(--bg); color: var(--text); padding: 28px 16px;
@@ -116,6 +117,8 @@ audio { width: 100%; display: block; margin-bottom: 10px; }
         <label>Name <input type="text" id="voiceName" maxlength="60" required></label>
         <label>Recording, 10 to 15 seconds of clear speech<br><input type="file" id="recording" accept="audio/*,video/mp4,video/webm" required></label>
       </div>
+      <div class="actions" id="recordRow"><button type="button" id="record">Record now</button><span id="recordProgress" class="muted">Or use your microphone.</span></div>
+      <audio id="recordingPlayer" controls hidden></audio>
       <fieldset id="consent"><legend>Whose voice is it? Only copy a voice with its owner's consent.</legend></fieldset>
       <div class="actions"><button id="add" class="primary">Add voice</button><span id="voiceProgress" class="muted" role="status"></span></div>
     </form>
@@ -130,8 +133,11 @@ let models = [];
 let voices = [];
 let stored = []; // the added voices, which can be deleted even when they can't be used
 let maxChars = Infinity;
+const RECORD_SECONDS = 15; // the service ignores the rest
 let job = null; // the request being spoken
 let playerUrl = '';
+let recorder = null; // while the microphone is on
+let recordingUrl = '';
 let saveUrl = '';
 
 function element(tag, properties, children) {
@@ -308,6 +314,77 @@ async function removeVoice(voice) {
   }
 }
 
+/** Lets people hear the recording they made or chose, before they add it. */
+function showRecording() {
+  if (recordingUrl) URL.revokeObjectURL(recordingUrl);
+  const file = $('recording').files[0];
+  recordingUrl = file ? URL.createObjectURL(file) : '';
+  $('recordingPlayer').hidden = !file;
+  if (file) $('recordingPlayer').src = recordingUrl;
+  else $('recordingPlayer').removeAttribute('src');
+  $('recordProgress').textContent = file ? 'Listen to it below, then add the voice, or record again.' : 'Or use your microphone.';
+}
+
+async function openMicrophone() {
+  // Browsers leave this out of pages on other computers, unless they use HTTPS.
+  if (!navigator.mediaDevices || !window.MediaRecorder) {
+    throw new Error('This browser only allows recording at http://localhost or over HTTPS. Record with another app, then choose the file.');
+  }
+  try {
+    // Echo cancelling is made for calls, and changes how a voice sounds.
+    return await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false } });
+  } catch (err) {
+    if (err.name === 'NotAllowedError') throw new Error('The microphone is blocked. Allow it for this page in your browser, then try again.');
+    if (err.name === 'NotFoundError') throw new Error('No microphone was found.');
+    throw new Error('The microphone could not be used: ' + err.message);
+  }
+}
+
+/** Starts recording, or stops if it already is. Nothing is sent until the voice is added. */
+async function record() {
+  if (recorder) return recorder.stop();
+  showError('', 'voiceError');
+  $('voiceProgress').textContent = '';
+  $('recordingPlayer').pause();
+  $('record').disabled = $('add').disabled = $('recording').disabled = true;
+  let microphone;
+  let timer;
+  try {
+    microphone = await openMicrophone();
+    recorder = new MediaRecorder(microphone);
+    const pieces = [];
+    recorder.ondataavailable = event => pieces.push(event.data);
+    const stopped = new Promise(resolve => { recorder.onstop = resolve; });
+    recorder.start();
+    const started = Date.now();
+    const seconds = () => (Date.now() - started) / 1000;
+    const showTime = () => {
+      $('recordProgress').textContent = 'Recording: ' + Math.floor(seconds()) + ' of ' + RECORD_SECONDS + ' seconds. Read something aloud in your normal voice.';
+      if (seconds() >= RECORD_SECONDS && recorder.state === 'recording') recorder.stop();
+    };
+    showTime();
+    timer = setInterval(showTime, 200);
+    $('record').textContent = 'Stop';
+    $('record').disabled = false;
+    await stopped;
+    if (seconds() < 5) throw new Error('That was too short. Record at least 5 seconds. 10 to 15 works well.');
+    // Handed to the file field, so that it is sent just like a chosen file.
+    const type = recorder.mimeType;
+    const made = new DataTransfer();
+    made.items.add(new File(pieces, 'My recording.' + (type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm'), { type }));
+    $('recording').files = made.files;
+  } catch (err) {
+    showError(err.message, 'voiceError');
+  } finally {
+    clearInterval(timer);
+    if (microphone) microphone.getTracks().forEach(track => track.stop());
+    recorder = null;
+    $('record').textContent = 'Record now';
+    $('record').disabled = $('add').disabled = $('recording').disabled = false;
+    showRecording();
+  }
+}
+
 async function addVoice(event) {
   event.preventDefault();
   const form = new FormData();
@@ -315,18 +392,19 @@ async function addVoice(event) {
   form.append('consent', document.querySelector('[name=consent]:checked').value);
   form.append('recording', $('recording').files[0]);
   showError('', 'voiceError');
-  $('add').disabled = true;
+  $('add').disabled = $('record').disabled = true;
   $('voiceProgress').textContent = 'Adding…';
   try {
     const added = await (await api('/voices', { method: 'POST', body: form })).json();
     $('addVoice').reset();
+    showRecording();
     await reloadVoices(added.id);
     $('voiceProgress').textContent = added.name + ' is ready.';
   } catch (err) {
     $('voiceProgress').textContent = '';
     showError(err.message, 'voiceError');
   }
-  $('add').disabled = false;
+  $('add').disabled = $('record').disabled = false;
 }
 
 // ── Speaking ────────────────────────────────────────────────────────────────
@@ -421,6 +499,8 @@ async function speak() {
 $('text').addEventListener('input', updateControls);
 $('model').addEventListener('change', showChoices);
 $('addVoice').addEventListener('submit', addVoice);
+$('record').addEventListener('click', record);
+$('recording').addEventListener('change', showRecording);
 $('language').addEventListener('change', suggestVoice);
 $('voice').addEventListener('change', describeVoice);
 $('speak').addEventListener('click', speak);
