@@ -15,7 +15,7 @@ An HTTP API that turns text into speech on your own machine, using open-source v
 In a new folder:
 
 ```bash
-curl -fO https://raw.githubusercontent.com/vinnyvinnyvinny/local-speak/v1.0.0/docker-compose.yml
+curl -fO https://raw.githubusercontent.com/vinnyvinnyvinny/local-speak/v1.1.0/docker-compose.yml
 docker compose up -d
 ```
 
@@ -78,6 +78,7 @@ On a laptop-class processor with two cores (Intel i3-10110U), both models speak 
 |----------|--------|-------------|
 | `/` | GET | Browser page |
 | `/speak` | POST | Turn text into an audio file |
+| `/v1/audio/speech` | POST | The same, for apps written for OpenAI. See [below](#apps-written-for-openai) |
 | `/voices` | GET | Voices, with accent, gender and description |
 | `/models` | GET | Models, with size, licence and download state |
 | `/models/:name/pull` | POST | Download or repair a model |
@@ -98,6 +99,19 @@ Full API reference: [API.md](API.md)
 | `language` | `en` | A code such as `de` |
 | `format` | `wav` | `wav`, `mp3`, `opus` or `pcm` |
 | `stream` | `false` | Send audio as it is made. Only for `mp3` and `pcm` |
+
+### Apps written for OpenAI
+
+Apps that use OpenAI's speech API can use this service instead. In the app's settings, set:
+
+| Setting | Value |
+|---------|-------|
+| Base URL | `http://localhost:9879/v1`, or the address in [Network access](#network-access) if the app runs in a container |
+| API key | Anything. It is ignored |
+| Model | `tts-1` or `phonon-31m` for the default model, or `supertonic-3` |
+| Voice | An OpenAI name such as `alloy`, or an `id` from `GET /voices` |
+
+OpenAI's voice names work, but each is a stand-in and doesn't sound like the original. The speed can't be changed. [More details](API.md#post-v1audiospeech).
 
 ---
 

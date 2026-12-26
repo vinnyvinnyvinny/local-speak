@@ -1,3 +1,4 @@
+import { buffer } from 'stream/consumers';
 import { finished } from 'stream/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { toPcm16 } from '../src/wav.js';
@@ -29,6 +30,13 @@ describe.skipIf(!hasFfmpeg)('encode', () => {
     await finished(output);
   });
 
+  it('changes the rate of raw audio', async () => {
+    const { write, end, output } = (await load()).startEncoder('pcm', 48_000, undefined, 24_000);
+    write(tone); // half a second at this rate
+    end();
+    expect(Math.abs((await buffer(output)).length - 24_000)).toBeLessThan(200);
+  });
+
   it('makes an Opus file', async () => {
     const opus = await (await load()).encode(speech, 'opus');
     expect(opus.toString('latin1', 0, 4)).toBe('OggS');
@@ -52,5 +60,7 @@ it('can still make WAV files without ffmpeg', async () => {
   const { canEncode, encode } = await load();
   expect(await canEncode('mp3')).toBe(false);
   expect(await canEncode('wav')).toBe(true);
+  expect(await canEncode('pcm')).toBe(true);
+  expect(await canEncode('pcm', true)).toBe(false);
   expect((await encode(speech, 'wav')).length).toBe(44 + 48_000);
 });

@@ -114,13 +114,13 @@ program
   .description('Download a model, or check and repair one')
   .action(async (name: string) => {
     const about = (await getModels()).models.find(m => m.name === name);
-    if (about?.restrictions) console.log(`${about.restrictions}\n${about.licence_url}\n`);
+    if (about?.restrictions && !about.downloaded) console.log(`${about.restrictions}\n${about.licence_url}\n`);
     try {
       await call('POST', `/models/${encodeURIComponent(name)}/pull`);
     } catch (err) {
       if (!(err instanceof ServiceError && err.code === 'download_in_progress')) throw err;
     }
-    console.log(`Downloading ${name}…`);
+    console.log(about?.downloaded ? `Checking the files of ${name}…` : `Downloading ${name}…`);
     for (;;) {
       const model = (await getModels()).models.find(m => m.name === name);
       if (!model?.downloading) {

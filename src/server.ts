@@ -5,10 +5,12 @@ import type { Readable } from 'stream';
 import { refusalReason } from './access.js';
 import { loadConfig, type Config } from './config.js';
 import { deleteModel, downloadModel } from './download.js';
+import { RequestError } from './errors.js';
 import {
   FORMATS, FORMAT_NAMES, STREAMING_FORMATS, canEncode, encode, isFormat, startEncoder, type Encoder, type FormatName,
 } from './formats.js';
 import { KNOWN_MODELS, isModelDownloaded, modelByName, modelDir, sizeMb, voiceById, type KnownModel, type Voice } from './models.js';
+import { OPENAI_PCM_RATE, fromOpenAi, openAiModels, toOpenAiError } from './openai.js';
 import { SpeechProcess, type SpeakRequest, type Speech } from './speech-process.js';
 import { isSpeakable } from './text.js';
 import { UI_HTML } from './ui.js';
@@ -18,13 +20,6 @@ const { version } = JSON.parse(readFileSync(new URL('../package.json', import.me
 
 const SLOW_REQUEST_MS = 10_000;
 const SHUTDOWN_LIMIT_MS = 25_000;
-
-/** A problem with the request, reported to the caller as it is. */
-class RequestError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string) {
-    super(message);
-  }
-}
 
 /** The client went away, so there is no one to answer. */
 class ClientGoneError extends Error {}
@@ -75,7 +70,7 @@ function parseSpeakRequest(body: unknown, config: Config) {
   if (text.length > config.maxChars) {
     throw new RequestError(400, 'text_too_long', `Text is too long: ${text.length} characters (max ${config.maxChars})`);
   }
-  if (!isSpeakable(text)) throw new RequestError(400, 'nothing_to_say', 'Field text must contain at least one letter or number');
+  if (!isSpeakable(text)) throw new RequestError(400, 'nothing_to_say', 'The text must contain at least one letter or number');
 
   const model = modelForRequest(optionalText('model') ?? config.model);
   const voiceId = optionalText('voice') ?? defaultVoice(model, config);
@@ -176,15 +171,15 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
    * After that, all a failure can do is break off the output. The job carries on at its own pace, and
    * never waits for a slow listener.
    */
-  function speakAsStream(job: Job, format: FormatName): Promise<{ output: Readable; sampleRate: number }> {
+  function speakAsStream(job: Job, format: FormatName, pcmRate?: number): Promise<{ output: Readable; sampleRate: number }> {
     return new Promise((resolve, reject) => {
       let encoder: Encoder | undefined;
       speakInTurn({
         ...job,
         onAudio: (pcm, sampleRate) => {
           if (!encoder) {
-            encoder = startEncoder(format, sampleRate, job.signal);
-            resolve({ output: encoder.output, sampleRate });
+            encoder = startEncoder(format, sampleRate, job.signal, pcmRate);
+            resolve({ output: encoder.output, sampleRate: pcmRate ?? sampleRate });
           }
           encoder.write(pcm);
         },
@@ -216,18 +211,21 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
 
   server.addHook('onResponse', async (request, reply) => logRequest(request, reply));
 
-  server.setErrorHandler((err: FastifyError | RequestError, _request, reply) => {
-    if (err instanceof RequestError) return reply.status(err.status).send({ error: err.message, code: err.code });
+  function sendError(request: FastifyRequest, reply: FastifyReply, status: number, code: string, message: string) {
+    return reply.status(status).send(request.url.startsWith('/v1/') ? toOpenAiError(status, code, message) : { error: message, code });
+  }
+
+  server.setErrorHandler((err: FastifyError | RequestError, request, reply) => {
+    if (err instanceof RequestError) return sendError(request, reply, err.status, err.code, err.message);
     // Fastify's own refusals, such as for a body that is not JSON.
     if (err.statusCode && err.statusCode < 500) {
-      return reply.status(err.statusCode).send({ error: err.message, code: 'invalid_request' });
+      return sendError(request, reply, err.statusCode, 'invalid_request', err.message);
     }
     console.error(`[speak] ${errorMessage(err)}`);
-    return reply.status(500).send({ error: errorMessage(err), code: 'internal_error' });
+    return sendError(request, reply, 500, 'internal_error', errorMessage(err));
   });
 
-  server.setNotFoundHandler((_request, reply) =>
-    reply.status(404).send({ error: 'There is nothing at this address', code: 'not_found' }));
+  server.setNotFoundHandler((request, reply) => sendError(request, reply, 404, 'not_found', 'There is nothing at this address'));
 
   server.get('/', async (_request, reply) => reply.type('text/html; charset=utf-8').send(UI_HTML));
 
@@ -295,10 +293,11 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
     return { status: model ? 'unloaded' : 'not_loaded', model };
   }));
 
-  server.post('/speak', async (request, reply) => {
-    const { text, model, voice, language, format, stream } = parseSpeakRequest(request.body, config);
+  /** Raw audio is converted to `pcmRate`, if given. Otherwise it has the model's own rate. */
+  async function answerWithSpeech(reply: FastifyReply, body: unknown, pcmRate?: number): Promise<FastifyReply> {
+    const { text, model, voice, language, format, stream } = parseSpeakRequest(body, config);
     // Checked first, as finding out after speaking would waste all that work.
-    if (!await canEncode(format)) {
+    if (!await canEncode(format, format === 'pcm' && pcmRate !== undefined && pcmRate !== model.sample_rate)) {
       throw new RequestError(503, 'ffmpeg_missing', `Making ${format} files needs ffmpeg, which is not installed. Install it, or use wav.`);
     }
 
@@ -311,7 +310,7 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
     reply.header('X-Speak-Model', model.name).header('X-Speak-Voice', voice.id);
     try {
       if (stream) {
-        const { output, sampleRate } = await speakAsStream(job, format);
+        const { output, sampleRate } = await speakAsStream(job, format, format === 'pcm' ? pcmRate : undefined);
         return await reply.type(FORMATS[format].contentType(sampleRate)).send(output);
       }
       const spoken = await speakInTurn(job);
@@ -327,7 +326,14 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
       throw new RequestError(500, 'speech_failed',
         `Speaking failed. If this keeps happening, download the model again with POST /models/${model.name}/pull. Details: ${errorMessage(err)}`);
     }
-  });
+  }
+
+  server.post('/speak', (request, reply) => answerWithSpeech(reply, request.body));
+
+  server.post('/v1/audio/speech', (request, reply) =>
+    answerWithSpeech(reply, fromOpenAi(request.body, config.model), OPENAI_PCM_RATE));
+
+  server.get('/v1/models', async () => openAiModels());
 
   server.addHook('onClose', async () => speech.unload());
 

@@ -35,6 +35,7 @@ export interface KnownModel {
   /** What people must be told before they download it, if its licence limits how it is used. */
   restrictions: string | null;
   languages: string[];
+  sample_rate: number;
   default_voice: string;
   voices: Voice[];
   /** Everything to download, apart from the voices. */
@@ -51,6 +52,7 @@ export const KNOWN_MODELS: KnownModel[] = [
     licence_url: 'https://www.apache.org/licenses/LICENSE-2.0',
     restrictions: null,
     languages: ['en'],
+    sample_rate: 24_000,
     default_voice: 'edwin',
     voices: PHONON_VOICES,
     files: PHONON_FILES,
@@ -66,6 +68,7 @@ export const KNOWN_MODELS: KnownModel[] = [
       + 'that published speech is machine-generated, and must not impersonate people without their consent, harass or '
       + 'deceive people, or give medical advice. Read the licence for the full list.',
     languages: SUPERTONIC_LANGUAGES,
+    sample_rate: 44_100,
     default_voice: 'f1',
     voices: SUPERTONIC_VOICES,
     files: SUPERTONIC_FILES,

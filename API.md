@@ -36,8 +36,9 @@ Every error is JSON, with a message for people in `error` and a fixed name for p
 | `400` | `unsupported_language` | The model doesn't speak it. The message lists those it does |
 | `400` | `unsupported_format` | Not a known format, or one that can't be streamed |
 | `4xx` | `invalid_request` | The body is not JSON, is too large, or similar |
+| `400` | `unsupported_speed` | From `/v1/audio/speech`: the speed can't be changed |
 | `403` | `forbidden` | Refused `Host` or `Origin` |
-| `404` | `unknown_model`, `model_not_downloaded` | From the `/models/:name` addresses |
+| `404` | `unknown_model`, `model_not_downloaded` | From the `/models/:name` addresses, and `/v1/audio/speech` for an unknown model |
 | `404` | `not_found` | No such address |
 | `409` | `download_in_progress` | The model is still downloading |
 | `500` | `speech_failed` | The model failed. If it keeps happening, pull it again |
@@ -105,6 +106,57 @@ curl -sN http://localhost:9879/speak \
 ```
 
 A problem before the first audio gets a normal error. After that, the status has already been sent, so the connection breaks off instead: treat an incomplete response as an error.
+
+---
+
+### POST /v1/audio/speech
+
+Accepts the same request as OpenAI's speech API, for apps and libraries written for it. Set their base URL to `http://localhost:9879/v1`. They may insist on an API key: any will do, as it is ignored.
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://localhost:9879/v1", api_key="unused")
+with client.audio.speech.with_streaming_response.create(
+    model="phonon-31m", voice="hugh", input="Your report is ready."
+) as response:
+    response.stream_to_file("report.mp3")
+```
+
+| Field | Notes |
+|-------|-------|
+| `input` | The text. Up to `SPEAK_MAX_CHARS` characters |
+| `model` | A name from `GET /models`. Names starting with `tts-` or `gpt-` mean the default model |
+| `voice` | An `id` from `GET /voices`, or one of OpenAI's names (see below). The model's default if left out |
+| `response_format` | `mp3` (default), `opus`, `wav` or `pcm`. `aac` and `flac` are refused. `pcm` is always 24 kHz, as OpenAI's is |
+| `speed` | Refused unless it is `1` |
+| `stream_format` | Only `audio`. `sse` is refused |
+| `instructions` | Ignored |
+| `language` | Not part of OpenAI's API. Needed for `supertonic-3` to speak anything but English. In OpenAI's Python library, pass it in `extra_body` |
+
+`mp3` and `pcm` are streamed as they are made.
+
+OpenAI's voice names are stand-ins for voices here, and don't sound like the originals:
+
+| Name | `phonon-31m` | `supertonic-3` | | Name | `phonon-31m` | `supertonic-3` |
+|---|---|---|---|---|---|---|
+| `alloy` | `harper` | `f1` | | `marin` | `maeve` | `f3` |
+| `ash` | `preston` | `m1` | | `nova` | `zoey` | `f4` |
+| `ballad` | `toby` | `m2` | | `onyx` | `russell` | `m1` |
+| `cedar` | `edwin` | `m3` | | `sage` | `hadley` | `f5` |
+| `coral` | `juniper` | `f2` | | `shimmer` | `delia` | `f1` |
+| `echo` | `miles` | `m4` | | `verse` | `trevor` | `m2` |
+| `fable` | `alfie` | `m5` | | | | |
+
+Under `/v1`, errors have OpenAI's shape, with the same `code` values as above:
+
+```json
+{ "error": { "message": "Unknown model: other. Choose from: phonon-31m, supertonic-3", "type": "invalid_request_error", "param": null, "code": "unknown_model" } }
+```
+
+### GET /v1/models
+
+Lists the models in OpenAI's format. `GET /models` says more, including whether each is downloaded.
 
 ---
 
@@ -201,7 +253,7 @@ Frees the model's memory now, after the current request. The next request loads 
 ### GET /health
 
 ```json
-{ "status": "ok", "version": "1.0.0", "loaded_model": null }
+{ "status": "ok", "version": "1.1.0", "loaded_model": null }
 ```
 
 `loaded_model` is `null` until the first request, and again after `SPEAK_MODEL_TTL` idle seconds.

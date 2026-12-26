@@ -74,11 +74,12 @@ function ffmpegEncoder(args: string[], signal?: AbortSignal): Encoder {
 }
 
 /** For any format but WAV, which needs all of the audio at once. */
-export function startEncoder(name: FormatName, sampleRate: number, signal?: AbortSignal): Encoder {
-  const format: Format = FORMATS[name];
-  if (format.ffmpegArgs) {
+export function startEncoder(name: FormatName, sampleRate: number, signal?: AbortSignal, pcmRate = sampleRate): Encoder {
+  const args = (FORMATS[name] as Format).ffmpegArgs
+    ?? (pcmRate === sampleRate ? undefined : ['-ar', String(pcmRate), '-flush_packets', '1', '-f', 's16le']);
+  if (args) {
     const input = ['-probesize', '32', '-f', 's16le', '-ar', String(sampleRate), '-ac', '1', '-i', 'pipe:0'];
-    return ffmpegEncoder([...input, ...format.ffmpegArgs, 'pipe:1'], signal);
+    return ffmpegEncoder([...input, ...args, 'pipe:1'], signal);
   }
   const output = passThrough();
   return {
@@ -91,9 +92,9 @@ export function startEncoder(name: FormatName, sampleRate: number, signal?: Abor
 
 let ffmpegFound = false;
 
-/** Whether this format can be made here. Some need ffmpeg to be installed. */
-export async function canEncode(name: FormatName): Promise<boolean> {
-  if (ffmpegFound || !(FORMATS[name] as Format).ffmpegArgs) return true;
+/** Whether this format can be made here. Some need ffmpeg to be installed, as does changing the rate. */
+export async function canEncode(name: FormatName, changingRate = false): Promise<boolean> {
+  if (ffmpegFound || !(changingRate || (FORMATS[name] as Format).ffmpegArgs)) return true;
   ffmpegFound = await buffer(ffmpegEncoder(['-version']).output).then(() => true, () => false);
   return ffmpegFound;
 }

@@ -221,6 +221,37 @@ describe('streaming', () => {
   });
 });
 
+describe('OpenAI-compatible addresses', () => {
+  const ask = (body: object) => server.inject({ method: 'POST', url: '/v1/audio/speech', payload: body, headers: { authorization: 'Bearer anything' } });
+
+  it('answers with audio', async () => {
+    installModel();
+    const res = await ask({ model: 'tts-1', input: 'Hello', voice: 'onyx', response_format: 'wav' });
+    expect([res.statusCode, res.headers['content-type'], res.headers['x-speak-voice']]).toEqual([200, 'audio/wav', 'russell']);
+  });
+
+  it.each([
+    [{ input: 'Hello' }, 503, 'server_error', 'model_not_downloaded'],
+    [{ input: 'Hello', voice: 'nobody' }, 400, 'invalid_request_error', 'unknown_voice'],
+    [{ input: 'Hello', response_format: 'flac' }, 400, 'invalid_request_error', 'unsupported_format'],
+  ])('reports errors the way OpenAI does: %j', async (body, status, type, code) => {
+    const res = await ask(body);
+    expect(res.statusCode).toBe(status);
+    expect(res.json()).toEqual({ error: { message: expect.any(String), type, param: null, code } });
+  });
+
+  it('lists the models', async () => {
+    const { object, data } = (await server.inject('/v1/models')).json();
+    expect([object, data.map((m: { id: string }) => m.id)]).toEqual(['list', ['phonon-31m', 'supertonic-3']]);
+    expect((await server.inject('/v1/other')).json().error.code).toBe('not_found');
+  });
+
+  it('refuses other web sites here too', async () => {
+    const res = await server.inject({ method: 'POST', url: '/v1/audio/speech', payload: { input: 'Hello' }, headers: { origin: 'https://evil.example' } });
+    expect([res.statusCode, res.json().error.code]).toEqual([403, 'forbidden']);
+  });
+});
+
 it('serves a page whose script is valid', async () => {
   const res = await server.inject('/');
   expect(res.headers['content-type']).toContain('text/html');

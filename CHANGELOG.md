@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0
+
+- Apps written for OpenAI's speech API can use this service by changing the address: `POST /v1/audio/speech` and `GET /v1/models`.
+- `speak pull` says when it is only checking a model that is already downloaded.
+
 ## 1.0.0
 
 First public release.

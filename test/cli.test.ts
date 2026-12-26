@@ -77,13 +77,19 @@ it.each([[null, 0], ['no network', 1]])('pull waits for a download already runni
   answers['GET /models'] = (req, res) => json(200, {
     default: 'm',
     // The first look is for the licence.
-    models: [{ name: 'm', restrictions: 'No impersonation.', licence_url: 'https://l', downloading: ++polls < 3, downloaded: !download_error, download_error }],
+    models: [{ name: 'm', restrictions: 'No impersonation.', licence_url: 'https://l', downloading: ++polls < 3, downloaded: polls > 1 && !download_error, download_error }],
   })(req, res);
   const result = await speak(['pull', 'm']);
   expect(result.code).toBe(code);
   expect(polls).toBe(3);
   expect(result.out.indexOf('No impersonation.\nhttps://l')).toBe(0);
   expect(result.out + result.err).toContain(download_error ? 'Download failed: no network' : 'm is ready.');
+});
+
+it('pull says when it is only checking a model that is already there', async () => {
+  answers['POST /models/m/pull'] = json(202, {});
+  answers['GET /models'] = json(200, { default: 'm', models: [{ name: 'm', restrictions: 'Rules', downloaded: true, downloading: false }] });
+  expect((await speak(['pull', 'm'])).out).toBe('Checking the files of m…\nm is ready.\n');
 });
 
 it('says so when the service is not running', async () => {
