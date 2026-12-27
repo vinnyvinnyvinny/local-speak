@@ -38,7 +38,9 @@ async function serviceUrl(): Promise<string> {
 async function call(method: string, path: string, body?: object): Promise<Reply> {
   // A form has to be encoded, along with the header that says how.
   const encoded = body instanceof FormData ? new Response(body) : null;
-  const headers = encoded ? { 'content-type': encoded.headers.get('content-type')! } : body && { 'content-type': 'application/json' };
+  const { apiKey } = await loadConfig();
+  const type = encoded ? { 'content-type': encoded.headers.get('content-type')! } : body && { 'content-type': 'application/json' };
+  const headers = { ...type, ...(apiKey && { authorization: `Bearer ${apiKey}` }) };
   const payload = encoded ? Buffer.from(await encoded.arrayBuffer()) : body && JSON.stringify(body);
   const url = await serviceUrl();
   const reply = await new Promise<Reply>((resolve, reject) => {

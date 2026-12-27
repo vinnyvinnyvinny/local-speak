@@ -1,6 +1,7 @@
 import { cosmiconfig } from 'cosmiconfig';
 import { availableParallelism, homedir } from 'os';
 import { join } from 'path';
+import { readKey } from './key.js';
 import { DEFAULT_MODEL, KNOWN_MODELS, modelByName, voiceById, type KnownModel } from './models.js';
 
 export interface Config {
@@ -27,6 +28,8 @@ export interface Config {
   voicesDir: string;
   /** Extra host names the service may be reached by, or called from by a web page. */
   allowedHosts: string[];
+  /** If set, every request except for the page and /health needs it. Only read from the environment. */
+  apiKey: string | null;
 }
 
 // setTimeout() treats anything longer than this as no wait at all.
@@ -100,5 +103,6 @@ export async function loadConfig(): Promise<Config> {
     cloning: trueOrFalse('SPEAK_CLONING', env('SPEAK_CLONING') ?? file.cloning ?? false),
     voicesDir: env('SPEAK_VOICES_DIR') ?? file.voicesDir ?? join(homedir(), '.local-speak', 'voices'),
     allowedHosts: env('ALLOWED_HOSTS')?.split(',').map(h => h.trim()).filter(Boolean) ?? file.allowedHosts ?? [],
+    apiKey: readKey('API_KEY', env('API_KEY')),
   };
 }
