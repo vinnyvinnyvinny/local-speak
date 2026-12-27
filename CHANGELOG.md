@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.0
 
 - `SPEAK_AUTO_DOWNLOAD=true` downloads the default model at startup. If that fails, it is tried again, less and less often. With Docker, download the new `docker-compose.yml` to use it.
 - `GET /health` says whether the default model is downloaded, in `model_ready`.
