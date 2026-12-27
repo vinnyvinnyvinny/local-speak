@@ -309,10 +309,12 @@ Frees the model's memory now, after the current request. The next request loads 
 ### GET /health
 
 ```json
-{ "status": "ok", "version": "1.4.0", "loaded_model": null }
+{ "status": "ok", "version": "1.4.0", "loaded_model": null, "model_ready": true }
 ```
 
 `loaded_model` is `null` until the first request, and again after `SPEAK_MODEL_TTL` idle seconds.
+
+`model_ready` says whether the default model is downloaded, so an app can wait for it. With `SPEAK_AUTO_DOWNLOAD=true` that happens by itself. `status` is `ok` either way.
 
 ---
 

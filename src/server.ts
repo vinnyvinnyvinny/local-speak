@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import type { Readable } from 'stream';
 import { refusalReason } from './access.js';
+import { downloadUntilReady } from './auto-download.js';
 import { loadConfig, type Config } from './config.js';
 import { deleteModel, downloadModel } from './download.js';
 import { RequestError } from './errors.js';
@@ -140,11 +141,13 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
   const downloading = new Set<string>();
   const downloadErrors = new Map<string, string>();
 
-  function startDownload(model: KnownModel): void {
+  /** The result settles once the download has finished or failed, and never rejects. */
+  async function startDownload(model: KnownModel): Promise<void> {
+    if (downloading.has(model.name)) return;
     downloading.add(model.name);
     downloadErrors.delete(model.name);
     console.log(`[speak] Downloading ${model.name}`);
-    changingFiles.runExclusive(() => downloadModel(model, config.cacheDir))
+    await changingFiles.runExclusive(() => downloadModel(model, config.cacheDir))
       .then(() => console.log(`[speak] Downloaded ${model.name}`))
       .catch((err: unknown) => {
         downloadErrors.set(model.name, errorMessage(err));
@@ -224,6 +227,8 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
     });
   }
 
+  const defaultModel = modelForRequest(config.model);
+
   /** Whether it can run on this kind of computer. */
   const isAvailable = (model: KnownModel) => runsHere(model) || config.zonosProgram !== null;
 
@@ -266,6 +271,7 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
     status: 'ok',
     version,
     loaded_model: speech.loadedModel(),
+    model_ready: isModelDownloaded(defaultModel, config.cacheDir),
   }));
 
   server.get('/status', async () => ({ status, queue_depth: waiting }));
@@ -347,7 +353,7 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
     if (!isAvailable(model)) {
       throw new RequestError(501, 'not_available_here', `${model.name} has no program for this kind of computer. You can build one and set SPEAK_ZONOS_PROGRAM to its path.`);
     }
-    startDownload(model);
+    void startDownload(model);
     return reply.status(202).send({ status: 'downloading', model: model.name });
   });
 
@@ -416,7 +422,22 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
 
   server.get('/v1/models', async () => openAiModels());
 
-  server.addHook('onClose', async () => speech.unload());
+  const closing = new AbortController();
+  server.addHook('onListen', async () => {
+    if (!config.autoDownload) return;
+    if (!isAvailable(defaultModel)) {
+      console.error(`[speak] ${defaultModel.name} has no program for this kind of computer, so it was not downloaded`);
+      return;
+    }
+    void downloadUntilReady(
+      () => isModelDownloaded(defaultModel, config.cacheDir), () => startDownload(defaultModel), { signal: closing.signal },
+    );
+  });
+
+  server.addHook('onClose', async () => {
+    closing.abort();
+    await speech.unload();
+  });
 
   return server;
 }

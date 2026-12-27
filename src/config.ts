@@ -11,6 +11,8 @@ export interface Config {
   voice: string | null;
   /** Seconds to keep an idle model in memory. 0 unloads it after each request, -1 never does. */
   modelTtl: number;
+  /** Whether to download the default model at startup, if it isn't there. */
+  autoDownload: boolean;
   maxChars: number;
   /** Processor threads for speaking. */
   threads: number;
@@ -88,6 +90,7 @@ export async function loadConfig(): Promise<Config> {
     model: model.name,
     voice: voice === null ? null : knownVoice(voice, model),
     modelTtl: wholeNumber('SPEAK_MODEL_TTL', env('SPEAK_MODEL_TTL') ?? file.modelTtl ?? 300, -1, MAX_TTL_SECONDS),
+    autoDownload: trueOrFalse('SPEAK_AUTO_DOWNLOAD', env('SPEAK_AUTO_DOWNLOAD') ?? file.autoDownload ?? false),
     maxChars: wholeNumber('SPEAK_MAX_CHARS', env('SPEAK_MAX_CHARS') ?? file.maxChars ?? 10_000, 1, 1_000_000),
     threads: wholeNumber('SPEAK_THREADS', env('SPEAK_THREADS') ?? file.threads ?? defaultThreads(), 1, 256),
     supertonicSteps: wholeNumber('SPEAK_SUPERTONIC_STEPS', env('SPEAK_SUPERTONIC_STEPS') ?? file.supertonicSteps ?? 5, 1, 100),

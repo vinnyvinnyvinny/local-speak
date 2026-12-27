@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts an image, downloads four real models, copies a voice, and has local-transcribe check that what they say
+# Starts an image, which downloads its default model by itself, downloads three more, copies a voice, and has local-transcribe check that what they say
 # can be understood. A model can run without errors and still speak nonsense.
 # Usage: scripts/smoke-test.sh IMAGE
 set -euo pipefail
@@ -15,7 +15,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-docker run -d --init --name "$name" --memory 4g --memory-swap 4g -e SPEAK_CLONING=true -p 127.0.0.1::9879 "$1" >/dev/null
+docker run -d --init --name "$name" --memory 4g --memory-swap 4g -e SPEAK_CLONING=true -e SPEAK_AUTO_DOWNLOAD=true -p 127.0.0.1::9879 "$1" >/dev/null
 docker run -d --name "$listener" --memory 4g -e MODEL_TTL=300 -p 127.0.0.1::8080 \
   ghcr.io/vinnyvinnyvinny/local-transcribe:2.1.0 >/dev/null
 url="http://$(docker port "$name" 9879/tcp)"
@@ -33,14 +33,19 @@ curl -fsS "$url/health" | jq -e --arg v "$version" '.status == "ok" and .version
 test "$(docker exec "$name" id -u)" != 0
 curl -fsS "$url/" | grep '<title>Local Speech Service</title>' >/dev/null
 
-docker exec "$name" speak pull phonon-31m
+# The model must arrive by itself, without being asked for.
+for _ in $(seq 300); do
+  curl -fsS "$url/health" | jq -e .model_ready >/dev/null && break
+  sleep 1
+done
+curl -fsS "$url/health" | jq -e .model_ready >/dev/null
 docker exec "$name" speak pull supertonic-3
 docker exec "$name" speak pull pocket-tts-en
 docker exec "$name" speak pull zonos3-mini
 
-# check FORMAT REQUEST WORDS: speaks, listens, and looks for the words.
+# check FORMAT REQUEST WORDS [PATH]: speaks, listens, and looks for the words.
 check() {
-  curl -fsS --max-time 300 "$url/speak" -H 'content-type: application/json' -d "$2" -o "$work/speech.$1"
+  curl -fsS --max-time 300 "$url${4:-/speak}" -H 'content-type: application/json' -d "$2" -o "$work/speech.$1"
   heard=$(curl -fsS --max-time 600 "$listener_url/transcribe?model=parakeet-v3" -F "audio=@$work/speech.$1" | jq -r .transcript)
   echo "$1: $heard"
   grep -qi "$3" <<<"$heard"
@@ -48,6 +53,7 @@ check() {
 check wav '{"text": "The quick brown fox jumps over the lazy dog. Then it sleeps."}' 'quick brown fox.*lazy dog.*sleep'
 check opus '{"text": "The quick brown fox jumps over the lazy dog.", "voice": "hugh", "format": "opus"}' 'quick brown fox'
 check mp3 '{"text": "The quick brown fox jumps over the lazy dog.", "format": "mp3", "stream": true}' 'quick brown fox'
+check mp3 '{"input": "The quick brown fox jumps over the lazy dog.", "model": "tts-1", "voice": "alloy"}' 'quick brown fox' /v1/audio/speech
 check mp3 '{"text": "Die Besprechung wurde auf Donnerstag verschoben.", "model": "supertonic-3", "language": "de", "format": "mp3"}' 'besprechung.*donnerstag'
 
 # Copies one of Phonon's voices, so that no real person's is needed.
