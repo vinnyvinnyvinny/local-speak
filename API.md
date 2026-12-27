@@ -5,6 +5,8 @@ From another Docker container: `http://host.docker.internal:9879`
 
 Requests with an unrecognised `Host`, or from a web page on another site, get `403`. See "Network access" in the README.
 
+If the service has an `API_KEY`, send it with every request except `GET /` and `GET /health`, as `Authorization: Bearer YOUR_KEY`. Otherwise the answer is `401`.
+
 ---
 
 ## Workflow
@@ -39,6 +41,7 @@ Every error is JSON, with a message for people in `error` and a fixed name for p
 | `400` | `unsupported_format` | Not a known format, or one that can't be streamed |
 | `4xx` | `invalid_request` | The body is not JSON, is too large, or similar |
 | `400` | `unsupported_speed` | From `/v1/audio/speech`: the speed can't be changed |
+| `401` | `invalid_api_key` | An `API_KEY` is set, and the request didn't send it |
 | `403` | `cloning_disabled` | Copying voices is off. Set `SPEAK_CLONING=true` to turn it on |
 | `403` | `forbidden` | Refused `Host` or `Origin` |
 | `404` | `unknown_model`, `model_not_downloaded` | From the `/models/:name` addresses, and `/v1/audio/speech` for an unknown model |
@@ -117,7 +120,7 @@ A problem before the first audio gets a normal error. After that, the status has
 
 ### POST /v1/audio/speech
 
-Accepts the same request as OpenAI's speech API, for apps and libraries written for it. Set their base URL to `http://localhost:9879/v1`. They may insist on an API key: any will do, as it is ignored.
+Accepts the same request as OpenAI's speech API, for apps and libraries written for it. Set their base URL to `http://localhost:9879/v1`. They may insist on an API key: any will do, unless the service has an `API_KEY`.
 
 ```python
 from openai import OpenAI
@@ -309,7 +312,7 @@ Frees the model's memory now, after the current request. The next request loads 
 ### GET /health
 
 ```json
-{ "status": "ok", "version": "1.5.0", "loaded_model": null, "model_ready": true }
+{ "status": "ok", "version": "1.6.0", "loaded_model": null, "model_ready": true }
 ```
 
 `loaded_model` is `null` until the first request, and again after `SPEAK_MODEL_TTL` idle seconds.

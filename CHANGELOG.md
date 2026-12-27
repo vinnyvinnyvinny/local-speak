@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.0
+
+- An optional API key. Set `API_KEY`, and every request except `GET /health` and the browser page must send it, in the header OpenAI's libraries use. The page asks for it. With Docker, download the new `docker-compose.yml`: older ones don't pass the key on, so the service would stay open.
+
 ## 1.5.0
 
 - `SPEAK_AUTO_DOWNLOAD=true` downloads the default model at startup. If that fails, it is tried again, less and less often. With Docker, download the new `docker-compose.yml` to use it.

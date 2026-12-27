@@ -1,3 +1,5 @@
+import { KEY_FORM } from './key.js';
+
 /** The page at /. Its script avoids backquotes, so nothing in it needs escaping here. */
 export const UI_HTML = `<!DOCTYPE html>
 <html lang="en">
@@ -70,7 +72,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 audio { width: 100%; display: block; margin-bottom: 10px; }
 </style>
 </head>
-<body>
+<body>${KEY_FORM}
 <header>
   <h1>Local Speech Service</h1>
   <span id="status" class="muted" role="status">Connecting…</span>
@@ -220,7 +222,7 @@ async function refresh() {
     $('status').textContent = 'Running';
   } catch {
     $('status').className = 'muted err';
-    $('status').textContent = 'Not reachable';
+    $('status').textContent = $('keyForm').hidden ? 'Not reachable' : 'Locked';
   }
   updateControls();
 }

@@ -12,6 +12,7 @@ import { RequestError } from './errors.js';
 import {
   FORMATS, FORMAT_NAMES, STREAMING_FORMATS, canEncode, encode, isFormat, startEncoder, type Encoder, type FormatName,
 } from './formats.js';
+import { keyRefusal } from './key.js';
 import { KNOWN_MODELS, isModelDownloaded, modelByName, modelDir, runsHere, sizeMb, voiceById, type KnownModel, type Voice } from './models.js';
 import { OPENAI_PCM_RATE, fromOpenAi, openAiModels, toOpenAiError } from './openai.js';
 import { SpeechProcess, type SpeakRequest, type Speech } from './speech-process.js';
@@ -242,9 +243,14 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
     return model;
   }
 
-  server.addHook('onRequest', async request => {
+  server.addHook('onRequest', async (request, reply) => {
     const reason = refusalReason(request.headers.host, request.headers.origin, config.allowedHosts);
     if (reason) throw new RequestError(403, 'forbidden', reason);
+    const needsKey = keyRefusal(config.apiKey, request.routeOptions.url, request.headers.authorization);
+    if (needsKey) {
+      reply.header('www-authenticate', 'Bearer');
+      throw new RequestError(401, 'invalid_api_key', needsKey);
+    }
   });
 
   server.addHook('onResponse', async (request, reply) => logRequest(request, reply));

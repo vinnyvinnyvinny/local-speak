@@ -26,7 +26,7 @@ describe('loadConfig', () => {
     vi.stubEnv('SPEAK_THREADS', '12');
     vi.stubEnv('ALLOWED_HOSTS', ' a.lan, b.lan,');
     expect(await loadConfig()).toMatchObject({
-      port: 2222, modelTtl: 5, host: '127.0.0.1', model: 'phonon-31m', voice: 'easton', threads: 12, supertonicSteps: 5, cloning: false, autoDownload: false, maxChars: 10_000, allowedHosts: ['a.lan', 'b.lan'],
+      port: 2222, modelTtl: 5, host: '127.0.0.1', model: 'phonon-31m', voice: 'easton', threads: 12, supertonicSteps: 5, cloning: false, autoDownload: false, maxChars: 10_000, allowedHosts: ['a.lan', 'b.lan'], apiKey: null,
     });
   });
 

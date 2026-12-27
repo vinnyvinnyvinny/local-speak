@@ -15,7 +15,7 @@ An HTTP API that turns text into speech on your own machine, using open-source v
 In a new folder:
 
 ```bash
-curl -fO https://raw.githubusercontent.com/vinnyvinnyvinny/local-speak/v1.5.0/docker-compose.yml
+curl -fO https://raw.githubusercontent.com/vinnyvinnyvinny/local-speak/v1.6.0/docker-compose.yml
 docker compose up -d
 ```
 
@@ -97,7 +97,7 @@ To use a graphics card, build [Zyphra's program](https://github.com/Zyphra/ZONOS
 
 The `pocket-tts` models and `zonos3-mini` speak in a voice copied from a short recording. **Only copy a voice with its owner's consent.** The service asks you to confirm this for every voice.
 
-1. Set `SPEAK_CLONING=true` in `.env` and run `docker compose up -d`. It is off by default because there is no login: anyone who can reach the service can add voices and speak with them.
+1. Set `SPEAK_CLONING=true` in `.env` and run `docker compose up -d`. It is off by default because anyone who can reach the service can then add voices and speak with them, unless you [set an API key](#api-key).
 2. Download a model, such as `pocket-tts-en`, in the browser page or with `speak pull`.
 3. Add a voice in the browser page under **Your voices**, from a file or your microphone, or run:
 
@@ -173,7 +173,7 @@ Apps that use OpenAI's speech API can use this service instead. In the app's set
 | Setting | Value |
 |---------|-------|
 | Base URL | `http://localhost:9879/v1`, or the address in [Network access](#network-access) if the app runs in a container |
-| API key | Anything. It is ignored |
+| API key | Anything, unless you [set one](#api-key) |
 | Model | `tts-1` or `phonon-31m` for the default model, or `supertonic-3` |
 | Voice | An OpenAI name such as `alloy`, or an `id` from `GET /voices` |
 
@@ -191,6 +191,7 @@ Copy `.env.example` to `.env` and edit as needed, then run `docker compose up -d
 | `BIND_ADDRESS` | `127.0.0.1` | Host address to listen on, with Docker |
 | `HOST` | `127.0.0.1` | The same, without Docker |
 | `ALLOWED_HOSTS` | — | Extra host names to accept, comma-separated |
+| `API_KEY` | — | A key that every request must send. See [API key](#api-key) |
 | `SPEAK_MODEL` | `phonon-31m` | Default model |
 | `SPEAK_VOICE` | the model's own | Default voice: `edwin` for Phonon, `f1` for Supertonic |
 | `SPEAK_AUTO_DOWNLOAD` | `false` | Download the default model at startup, if it isn't there yet |
@@ -234,7 +235,29 @@ To update, download `docker-compose.yml` from the new version's tag, as in step 
 
 ## Network access
 
-There is no login. By default only this machine can connect, and web pages on other sites are refused.
+By default only this machine can connect, no key is needed, and web pages on other sites are refused.
+
+### API key
+
+To let in only apps that know a key, make one:
+
+```bash
+openssl rand -hex 32
+```
+
+Put it in `.env` as `API_KEY=...` and run `docker compose up -d`. Then send it with every request:
+
+```bash
+curl http://localhost:9879/models -H "Authorization: Bearer YOUR_KEY"
+```
+
+Apps written for OpenAI send it this way already: put it in their API key setting. The browser page asks for it, and forgets it when you close the tab. To check that it is on, the same command without the header should answer `401`.
+
+- `GET /health` and the page itself stay open, so that Docker and apps can see the service is running. Neither shows your data or the key.
+- There is one key for everything: whoever has it can do anything the service can.
+- **The key isn't encrypted on its way,** and nor is anything else. Beyond this computer, use a network you trust, or put a proxy with HTTPS in front.
+
+The `speak` command reads the same setting.
 
 ### From another container
 
@@ -254,7 +277,7 @@ A host firewall such as `ufw` may also need to allow containers to reach the por
 
 ### From another device
 
-Set `BIND_ADDRESS=0.0.0.0` and leave `COMPOSE_FILE` commented out, as that address already covers the bridge. Anyone on your network can then use the service and delete models. If `SPEAK_CLONING` is on, they can also add voices, and speak with and delete everyone's. To connect by name rather than IP address, add the name to `ALLOWED_HOSTS`.
+Set `BIND_ADDRESS=0.0.0.0` and leave `COMPOSE_FILE` commented out, as that address already covers the bridge. Unless you [set an API key](#api-key), anyone on your network can then use the service and delete models. If `SPEAK_CLONING` is on, they can also add voices, and speak with and delete everyone's. To connect by name rather than IP address, add the name to `ALLOWED_HOSTS`.
 
 ---
 
