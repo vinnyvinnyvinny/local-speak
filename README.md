@@ -31,6 +31,8 @@ docker compose exec local-speak speak pull phonon-31m
 
 The model is kept in a Docker volume, so this is only needed once. No Hugging Face account is needed.
 
+To skip this step, set `SPEAK_AUTO_DOWNLOAD=true` in `.env` before starting. The service then downloads the model by itself, and `model_ready` in `GET /health` becomes `true` once it has arrived.
+
 ### 3. Turn text into speech
 
 Use the browser page to try voices, listen and save audio. Or run:
@@ -191,6 +193,7 @@ Copy `.env.example` to `.env` and edit as needed, then run `docker compose up -d
 | `ALLOWED_HOSTS` | — | Extra host names to accept, comma-separated |
 | `SPEAK_MODEL` | `phonon-31m` | Default model |
 | `SPEAK_VOICE` | the model's own | Default voice: `edwin` for Phonon, `f1` for Supertonic |
+| `SPEAK_AUTO_DOWNLOAD` | `false` | Download the default model at startup, if it isn't there yet |
 | `SPEAK_MODEL_TTL` | `300` | Seconds to keep an idle model in memory. `0` unloads it after each request, `-1` never does |
 | `SPEAK_MAX_CHARS` | `10000` | Longest text accepted |
 | `SPEAK_THREADS` | half of those available, from 2 to 4 | Processor threads to speak with. See [Speed and quality](#speed-and-quality) |

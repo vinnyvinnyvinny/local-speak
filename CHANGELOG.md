@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `SPEAK_AUTO_DOWNLOAD=true` downloads the default model at startup. If that fails, it is tried again, less and less often. With Docker, download the new `docker-compose.yml` to use it.
+- `GET /health` says whether the default model is downloaded, in `model_ready`.
+
 ## 1.4.0
 
 - You can record a voice to copy with your microphone, in the browser page, and listen to it before you add it. Browsers allow this only at `http://localhost` or over HTTPS.

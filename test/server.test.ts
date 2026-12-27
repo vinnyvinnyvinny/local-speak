@@ -55,7 +55,7 @@ beforeEach(() => {
   });
   vi.mocked(downloadModel).mockReset().mockImplementation(async () => installModel());
   config = {
-    port: 0, host: '127.0.0.1', model: MODEL.name, voice: null, modelTtl: 300, maxChars: 100, threads: 3, supertonicSteps: 7, zonosProgram: null, zonosGpu: false, cloning: true, allowedHosts: [],
+    port: 0, host: '127.0.0.1', model: MODEL.name, voice: null, modelTtl: 300, autoDownload: false, maxChars: 100, threads: 3, supertonicSteps: 7, zonosProgram: null, zonosGpu: false, cloning: true, allowedHosts: [],
     cacheDir: mkdtempSync(join(tmpdir(), 'speak-server-')),
     voicesDir: mkdtempSync(join(tmpdir(), 'speak-server-voices-')),
   };
@@ -439,4 +439,29 @@ it('never logs the text, even when something fails', async () => {
   expect(logged[0]).toBe('[speak] Speaking failed: engine broke');
   expect(logged).toHaveLength(5);
   expect(logged.join('\n')).not.toContain(SECRET);
+});
+
+describe('SPEAK_AUTO_DOWNLOAD', () => {
+  const ready = async () => (await server.inject('/health')).json().model_ready;
+
+  it('downloads the default model at startup, and /health says when it is there', async () => {
+    let arrive!: () => void;
+    vi.mocked(downloadModel).mockImplementation(() => new Promise(resolve => { arrive = () => { installModel(); resolve(); }; }));
+    config.autoDownload = true;
+    await server.listen({ port: 0, host: '127.0.0.1' });
+    await vi.waitFor(() => expect(downloadModel).toHaveBeenCalledWith(MODEL, config.cacheDir));
+    expect(await ready()).toBe(false);
+    expect((await server.inject({ method: 'POST', url: PULL })).json().code).toBe('download_in_progress');
+    arrive();
+    await vi.waitFor(async () => expect(await ready()).toBe(true));
+    expect(downloadModel).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([[false, false], [true, true]])('downloads nothing when set to %s and the model is there: %s', async (autoDownload, installed) => {
+    config.autoDownload = autoDownload;
+    if (installed) installModel();
+    await server.listen({ port: 0, host: '127.0.0.1' });
+    expect(await ready()).toBe(installed);
+    expect(downloadModel).not.toHaveBeenCalled();
+  });
 });
