@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.0
+
+- An optional read-only key. Set `READ_API_KEY` as well as `API_KEY`, and give it to apps and people who should use the service but not change its models or voices. The browser page works with it, and hides what it can't do. With Docker, download the new `docker-compose.yml`: older ones don't pass it on. `GET /access` says which kind of key was sent.
+
 ## 1.6.1
 
 - Requests that say they are JSON but are empty, such as deletes from some HTTP helpers, are no longer refused for that.

@@ -259,7 +259,7 @@ it('serves a page whose script is valid', async () => {
   const res = await server.inject('/');
   expect(res.headers['content-type']).toContain('text/html');
   const scripts = [...res.body.matchAll(/<script>([^]*?)<\/script>/g)];
-  expect(scripts).toHaveLength(2); // asking for the key, then the page itself
+  expect(scripts).toHaveLength(3); // asking for the key, what it allows, then the page itself
   for (const [, script] of scripts) expect(() => new Function(script!)).not.toThrow();
 });
 

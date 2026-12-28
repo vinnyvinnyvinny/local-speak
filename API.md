@@ -5,7 +5,7 @@ From another Docker container: `http://host.docker.internal:9879`
 
 Requests with an unrecognised `Host`, or from a web page on another site, get `403`. See "Network access" in the README.
 
-If the service has an `API_KEY`, send it with every request except `GET /` and `GET /health`, as `Authorization: Bearer YOUR_KEY`. Otherwise the answer is `401`.
+If the service has an `API_KEY`, send it with every request except `GET /` and `GET /health`, as `Authorization: Bearer YOUR_KEY`. Otherwise the answer is `401`. A `READ_API_KEY` works too, except for changing models and voices, which answers `403` with the code `read_only_key`.
 
 ---
 
@@ -44,6 +44,7 @@ Every error is JSON, with a message for people in `error` and a fixed name for p
 | `401` | `invalid_api_key` | An `API_KEY` is set, and the request didn't send it |
 | `403` | `cloning_disabled` | Copying voices is off. Set `SPEAK_CLONING=true` to turn it on |
 | `403` | `forbidden` | Refused `Host` or `Origin` |
+| `403` | `read_only_key` | The request would change something, and was sent with the `READ_API_KEY` |
 | `404` | `unknown_model`, `model_not_downloaded` | From the `/models/:name` addresses, and `/v1/audio/speech` for an unknown model |
 | `404` | `not_found` | No such address |
 | `404` | `unknown_voice` | From `DELETE /voices/:id` |
@@ -309,10 +310,18 @@ Frees the model's memory now, after the current request. The next request loads 
 
 ---
 
+### GET /access
+
+```json
+{ "access": "read_only" }
+```
+
+`read_only` if the request was sent with the `READ_API_KEY`, and `read_write` if it can also make changes, including when the service has no key.
+
 ### GET /health
 
 ```json
-{ "status": "ok", "version": "1.6.1", "loaded_model": null, "model_ready": true }
+{ "status": "ok", "version": "1.7.0", "loaded_model": null, "model_ready": true }
 ```
 
 `loaded_model` is `null` until the first request, and again after `SPEAK_MODEL_TTL` idle seconds.
