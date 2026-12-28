@@ -2,6 +2,8 @@
 
 An HTTP API that turns text into speech on your own machine, using open-source voice models. No cloud calls and no GPU needed. The network is used only to download a model.
 
+It is part of [local-ai-kit](https://github.com/vinnyvinnyvinny/local-ai-kit), the local building blocks for AI apps. The kit can put it inside your Docker Compose app, or run it alongside transcription, search by meaning and links between things.
+
 **Port:** 9879  
 **Models:** [Phonon 31m](https://huggingface.co/onnx-community/phonon-31m-en-ONNX) (default; English, 42 voices) and [Supertonic 3](https://huggingface.co/supertone-oss-archive/supertonic-3) (31 languages, 10 voices), and [Pocket TTS](https://huggingface.co/KevinAHM/pocket-tts-onnx) (6 languages, in voices you copy), and [ZONOS3-Mini](https://huggingface.co/Zyphra/ZONOS3-Mini) (up to 43 languages, 27 voices and voices you copy; for faster computers)  
 **Requires:** Docker
