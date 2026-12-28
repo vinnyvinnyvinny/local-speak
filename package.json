@@ -1,6 +1,6 @@
 {
   "name": "@vinnyvinnyvinny/local-speak",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Local text-to-speech service — open-source voice models via ONNX",
   "private": true,
   "license": "MIT",

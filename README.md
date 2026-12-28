@@ -17,7 +17,7 @@ It is part of [local-ai-kit](https://github.com/vinnyvinnyvinny/local-ai-kit), t
 In a new folder:
 
 ```bash
-curl -fO https://raw.githubusercontent.com/vinnyvinnyvinny/local-speak/v1.6.0/docker-compose.yml
+curl -fO https://raw.githubusercontent.com/vinnyvinnyvinny/local-speak/v1.6.1/docker-compose.yml
 docker compose up -d
 ```
 
@@ -307,6 +307,8 @@ The file's ending sets the format. `pnpm speak --help` lists every command.
 ---
 
 ## Development
+
+Its errors, field names and settings follow [the rules that all of local-ai-kit's tools share](https://github.com/vinnyvinnyvinny/local-ai-kit/blob/main/CONVENTIONS.md).
 
 ```bash
 pnpm install
