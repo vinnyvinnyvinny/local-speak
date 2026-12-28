@@ -243,6 +243,13 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
     return model;
   }
 
+  // Some HTTP helpers say that every request is JSON, even one with nothing in it, such as a delete.
+  const parseJson = server.getDefaultJsonParser('error', 'error');
+  server.addContentTypeParser('application/json', { parseAs: 'string' }, (request, body, done) => {
+    if (body.length === 0) done(null, undefined);
+    else void parseJson(request, body as string, done);
+  });
+
   server.addHook('onRequest', async (request, reply) => {
     const reason = refusalReason(request.headers.host, request.headers.origin, config.allowedHosts);
     if (reason) throw new RequestError(403, 'forbidden', reason);

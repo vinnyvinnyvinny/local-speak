@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.1
+
+- Requests that say they are JSON but are empty, such as deletes from some HTTP helpers, are no longer refused for that.
+
 ## 1.6.0
 
 - An optional API key. Set `API_KEY`, and every request except `GET /health` and the browser page must send it, in the header OpenAI's libraries use. The page asks for it. With Docker, download the new `docker-compose.yml`: older ones don't pass the key on, so the service would stay open.

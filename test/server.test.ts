@@ -466,3 +466,11 @@ describe('SPEAK_AUTO_DOWNLOAD', () => {
     expect(downloadModel).not.toHaveBeenCalled();
   });
 });
+
+it('accepts a delete that says it is JSON', async () => {
+  const send = (method: 'DELETE' | 'POST', url: string) => server.inject({ method, url, headers: { 'content-type': 'application/json' } });
+  expect((await send('DELETE', '/models/none')).json()).toMatchObject({ code: 'unknown_model' });
+  expect((await send('DELETE', '/voices/none')).json()).toMatchObject({ code: 'unknown_voice' });
+  expect((await send('POST', '/models/unload')).statusCode).toBe(200);
+  expect((await send('POST', '/speak')).json()).toMatchObject({ code: 'missing_text' });
+});
