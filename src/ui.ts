@@ -1,4 +1,5 @@
 import { KEY_FORM } from './key.js';
+import { READ_ONLY_PAGE } from './read-only-page.js';
 
 /** The page at /. Its script avoids backquotes, so nothing in it needs escaping here. */
 export const UI_HTML = `<!DOCTYPE html>
@@ -72,7 +73,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 audio { width: 100%; display: block; margin-bottom: 10px; }
 </style>
 </head>
-<body>${KEY_FORM}
+<body>${KEY_FORM}${READ_ONLY_PAGE}
 <header>
   <h1>Local Speech Service</h1>
   <span id="status" class="muted" role="status">Connecting…</span>
@@ -108,7 +109,7 @@ audio { width: 100%; display: block; margin-bottom: 10px; }
       <a id="save" class="button" hidden>Save</a>
     </div>
   </section>
-  <section>
+  <section class="write">
     <h2>Your voices</h2>
     <p id="cloningOff" class="muted" hidden>The pocket-tts and zonos3-mini models can speak in a voice copied from a recording. That is turned off. To turn it on, set <code>SPEAK_CLONING=true</code> and restart the service.</p>
     <p id="cloningOn" class="muted" hidden>Copy a voice from a recording, then choose a pocket-tts model or zonos3-mini above to speak with it. The recording stays on the computer running this service.</p>
@@ -191,7 +192,7 @@ function showModels() {
     if (m.download_error) info.append(element('div', { className: 'error', textContent: 'Download failed: ' + m.download_error }));
     const canDownload = m.available && !m.downloading && (!m.downloaded || m.download_error);
     return element('div', { className: 'model' }, canDownload || m.downloading
-      ? [info, element('button', { textContent: m.download_error ? 'Try again' : 'Download', disabled: m.downloading, onclick: () => pull(m.name) })]
+      ? [info, element('button', { className: 'write', textContent: m.download_error ? 'Try again' : 'Download', disabled: m.downloading, onclick: () => pull(m.name) })]
       : [info]);
   }));
 }

@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import type { Readable } from 'stream';
 import { refusalReason } from './access.js';
+import { accessOf, checkAccess, READS } from './access-level.js';
 import { downloadUntilReady } from './auto-download.js';
 import { loadConfig, type Config } from './config.js';
 import { deleteModel, downloadModel } from './download.js';
@@ -12,7 +13,6 @@ import { RequestError } from './errors.js';
 import {
   FORMATS, FORMAT_NAMES, STREAMING_FORMATS, canEncode, encode, isFormat, startEncoder, type Encoder, type FormatName,
 } from './formats.js';
-import { keyRefusal } from './key.js';
 import { KNOWN_MODELS, isModelDownloaded, modelByName, modelDir, runsHere, sizeMb, voiceById, type KnownModel, type Voice } from './models.js';
 import { OPENAI_PCM_RATE, fromOpenAi, openAiModels, toOpenAiError } from './openai.js';
 import { SpeechProcess, type SpeakRequest, type Speech } from './speech-process.js';
@@ -253,10 +253,11 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
   server.addHook('onRequest', async (request, reply) => {
     const reason = refusalReason(request.headers.host, request.headers.origin, config.allowedHosts);
     if (reason) throw new RequestError(403, 'forbidden', reason);
-    const needsKey = keyRefusal(config.apiKey, request.routeOptions.url, request.headers.authorization);
-    if (needsKey) {
-      reply.header('www-authenticate', 'Bearer');
-      throw new RequestError(401, 'invalid_api_key', needsKey);
+    try {
+      checkAccess(config, request);
+    } catch (err) {
+      if (err instanceof RequestError && err.status === 401) reply.header('www-authenticate', 'Bearer');
+      throw err;
     }
   });
 
@@ -287,9 +288,11 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
     model_ready: isModelDownloaded(defaultModel, config.cacheDir),
   }));
 
-  server.get('/status', async () => ({ status, queue_depth: waiting }));
+  server.get('/access', READS, async request => ({ access: accessOf(config, request) }));
 
-  server.get('/models', async () => ({
+  server.get('/status', READS, async () => ({ status, queue_depth: waiting }));
+
+  server.get('/models', READS, async () => ({
     default: config.model,
     max_chars: config.maxChars,
     cloning: config.cloning,
@@ -315,7 +318,7 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
     })),
   }));
 
-  server.get('/voices', async request => {
+  server.get('/voices', READS, async request => {
     // A parameter given twice arrives as a list; use the last, as if it replaced the others.
     const name = [(request.query as Record<string, string | string[]>)['model'] ?? []].flat().at(-1);
     const models = name ? [modelForRequest(name)] : KNOWN_MODELS;
@@ -428,12 +431,12 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
     }
   }
 
-  server.post('/speak', (request, reply) => answerWithSpeech(reply, request.body));
+  server.post('/speak', READS, (request, reply) => answerWithSpeech(reply, request.body));
 
-  server.post('/v1/audio/speech', (request, reply) =>
+  server.post('/v1/audio/speech', READS, (request, reply) =>
     answerWithSpeech(reply, fromOpenAi(request.body, config.model), OPENAI_PCM_RATE));
 
-  server.get('/v1/models', async () => openAiModels());
+  server.get('/v1/models', READS, async () => openAiModels());
 
   const closing = new AbortController();
   server.addHook('onListen', async () => {

@@ -22,6 +22,7 @@ services:
       - SPEAK_CLONING=${SPEAK_CLONING:-}
       - ALLOWED_HOSTS=${ALLOWED_HOSTS:-}
       - API_KEY=${API_KEY:-}
+      - READ_API_KEY=${READ_API_KEY:-}
     # A safety net. The largest model needs about 3 GB.
     mem_limit: ${SPEAK_MEMORY_LIMIT:-4g}
     memswap_limit: ${SPEAK_MEMORY_LIMIT:-4g}
