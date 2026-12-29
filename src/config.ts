@@ -32,6 +32,9 @@ export interface Config {
   apiKey: string | null;
   /** If set, this key can use only the requests that change nothing. Only read from the environment. */
   readApiKey: string | null;
+  /** Keys that local-ai-kit shares between its services. They work beside the two above. */
+  sharedApiKey?: string | null;
+  sharedReadApiKey?: string | null;
 }
 
 // setTimeout() treats anything longer than this as no wait at all.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.0
+
+- In [local-ai-kit](https://github.com/vinnyvinnyvinny/local-ai-kit), the keys that all the tools share now work here even if this tool has its own. Before, its own replaced them. Outside the kit, nothing changes.
+
 ## 1.8.0
 
 - `READ_API_KEY` now works without `API_KEY`. Every request then needs it, and nobody can make changes. Before, the service refused to start.
