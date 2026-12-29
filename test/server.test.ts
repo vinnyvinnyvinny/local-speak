@@ -55,7 +55,7 @@ beforeEach(() => {
   });
   vi.mocked(downloadModel).mockReset().mockImplementation(async () => installModel());
   config = {
-    port: 0, host: '127.0.0.1', model: MODEL.name, voice: null, modelTtl: 300, autoDownload: false, maxChars: 100, threads: 3, supertonicSteps: 7, zonosProgram: null, zonosGpu: false, cloning: true, allowedHosts: [], apiKey: null,
+    port: 0, host: '127.0.0.1', model: MODEL.name, voice: null, modelTtl: 300, autoDownload: false, maxChars: 100, threads: 3, supertonicSteps: 7, zonosProgram: null, zonosGpu: false, cloning: true, allowedHosts: [], apiKey: null, readApiKey: null,
     cacheDir: mkdtempSync(join(tmpdir(), 'speak-server-')),
     voicesDir: mkdtempSync(join(tmpdir(), 'speak-server-voices-')),
   };

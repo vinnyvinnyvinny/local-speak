@@ -17,7 +17,7 @@ It is part of [local-ai-kit](https://github.com/vinnyvinnyvinny/local-ai-kit), t
 In a new folder:
 
 ```bash
-curl -fO https://raw.githubusercontent.com/vinnyvinnyvinny/local-speak/v1.7.0/docker-compose.yml
+curl -fO https://raw.githubusercontent.com/vinnyvinnyvinny/local-speak/v1.8.0/docker-compose.yml
 docker compose up -d
 ```
 
@@ -267,7 +267,8 @@ The `speak` command reads the same setting.
 An app or person that only uses the service can have a key that can't change it. Make another key, and put it in `.env` as `READ_API_KEY=...`, beside `API_KEY`. Then give them this key instead.
 
 - It can speak, and see which models and voices there are. It can't download, unload or delete a model, or add or delete a voice: those answer `403`, with the code `read_only_key`. The browser page works with it, and hides what it can't do.
-- It needs `API_KEY` too, and must be different. Otherwise the service refuses to start.
+- It must be different from `API_KEY`, or the service refuses to start.
+- **With only this key, and no `API_KEY`, the service is read-only for everyone.** Every request then needs it, and nobody can make changes until you set `API_KEY`.
 
 ### From another container
 
