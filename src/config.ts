@@ -1,8 +1,7 @@
 import { cosmiconfig } from 'cosmiconfig';
 import { availableParallelism, homedir } from 'os';
 import { join } from 'path';
-import { checkKeys } from './access-level.js';
-import { readKey } from './key.js';
+import { readKeys } from './access-level.js';
 import { DEFAULT_MODEL, KNOWN_MODELS, modelByName, voiceById, type KnownModel } from './models.js';
 
 export interface Config {
@@ -90,8 +89,7 @@ export async function loadConfig(): Promise<Config> {
 
   const model = knownModel(env('SPEAK_MODEL') ?? file.model ?? DEFAULT_MODEL.name);
   const voice = env('SPEAK_VOICE') ?? file.voice ?? null;
-  const keys = { apiKey: readKey('API_KEY', env('API_KEY')), readApiKey: readKey('READ_API_KEY', env('READ_API_KEY')) };
-  checkKeys(keys);
+  const keys = readKeys(process.env);
   return {
     port: wholeNumber('PORT', env('PORT') ?? file.port ?? 9879, 1, 65535),
     host: env('HOST') ?? file.host ?? '127.0.0.1',

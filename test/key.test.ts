@@ -107,16 +107,33 @@ describe('read-only key', () => {
     for (const url of ['/', '/health']) expect((await ask('GET', url)).body).not.toMatch(/main-key-1|reader-key-2/);
   });
 
-  it('is refused if it protects nothing', async () => {
+  it('without a main key, is needed for every request, and nobody can make changes', async () => {
+    server = await buildServer({ ...await loadConfig(), apiKey: null, readApiKey: 'reader-key-2' });
+    for (const url of ['/', '/health']) expect((await ask('GET', url)).status).toBe(200);
+    expect((await ask('GET', '/access', 'reader-key-2')).body).toBe('{"access":"read_only"}');
+    expect((await ask('GET', '/models', 'reader-key-2')).status).toBe(200);
+    expect(await ask('DELETE', '/models/other', 'reader-key-2')).toMatchObject({ status: 403, code: 'read_only_key', body: expect.stringContaining('no main API key') });
+    expect(await ask('GET', '/nothing-here', 'reader-key-2')).toMatchObject({ status: 404, code: 'not_found' });
+    for (const key of [undefined, 'other']) {
+      for (const url of ['/models', '/access', '/nothing-here']) expect((await ask('GET', url, key)).status).toBe(401);
+      expect((await ask('DELETE', '/models/other', key)).status).toBe(401);
+    }
+  });
+
+  it('is read from the settings, and must be different from the main key', async () => {
     const saved = { ...process.env };
+    const load = (API_KEY: string, OWN_KEYS = '') => {
+      Object.assign(process.env, { API_KEY, OWN_KEYS, READ_API_KEY: 'hush' });
+      return loadConfig();
+    };
     try {
-      process.env['READ_API_KEY'] = 'hush';
-      delete process.env['API_KEY'];
-      await expect(loadConfig()).rejects.toThrow(/^READ_API_KEY needs API_KEY(?!.*hush)/);
-      process.env['API_KEY'] = 'hush';
-      await expect(loadConfig()).rejects.toThrow(/^READ_API_KEY must be different(?!.*hush)/);
-      process.env['API_KEY'] = 'other';
-      expect(await loadConfig()).toMatchObject({ apiKey: 'other', readApiKey: 'hush' });
+      expect(await load('other')).toMatchObject({ apiKey: 'other', readApiKey: 'hush' });
+      expect(await load('')).toMatchObject({ apiKey: null, readApiKey: 'hush' });
+      await expect(load('hush')).rejects.toThrow(/^READ_API_KEY must be different(?!.*hush)/);
+      // The kit says the main key was turned off, and this one is shared.
+      expect(await load('', 'main')).toMatchObject({ apiKey: null, readApiKey: null });
+      for (const own of ['read', 'main,read']) expect(await load('', own)).toMatchObject({ readApiKey: 'hush' });
+      expect(await load('other', 'main')).toMatchObject({ readApiKey: 'hush' });
     } finally {
       process.env = saved;
     }
