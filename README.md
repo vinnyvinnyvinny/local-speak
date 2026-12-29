@@ -17,7 +17,7 @@ It is part of [local-ai-kit](https://github.com/vinnyvinnyvinny/local-ai-kit), t
 In a new folder:
 
 ```bash
-curl -fO https://raw.githubusercontent.com/vinnyvinnyvinny/local-speak/v1.8.0/docker-compose.yml
+curl -fO https://raw.githubusercontent.com/vinnyvinnyvinny/local-speak/v1.9.0/docker-compose.yml
 docker compose up -d
 ```
 
