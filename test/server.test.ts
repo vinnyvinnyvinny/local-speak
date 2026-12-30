@@ -51,7 +51,7 @@ beforeEach(() => {
   loaded = null;
   speak.mockReset().mockImplementation(async ({ model }) => {
     loaded = model;
-    return { pcm: [Buffer.alloc(48_000)], sampleRate: 24_000 };
+    return { pcm: [Buffer.alloc(48_000)], sampleRate: 24_000, cutOff: false };
   });
   vi.mocked(downloadModel).mockReset().mockImplementation(async () => installModel());
   config = {
@@ -79,6 +79,15 @@ describe('POST /speak', () => {
     });
     expect(res.rawPayload.length).toBe(44 + 48_000);
     expect(speak.mock.calls[0][0]).toMatchObject({ text: 'Hello', voice: 'edwin', modelTtl: 300, options: { threads: 3, supertonicSteps: 7, zonosProgram: null, zonosGpu: false } });
+  });
+
+  it('says whether the ending may be missing', async () => {
+    installModel();
+    expect((await say({ text: 'Hello' })).headers['x-speak-cut-off']).toBe('false');
+    speak.mockResolvedValueOnce({ pcm: [Buffer.alloc(48_000)], sampleRate: 24_000, cutOff: true });
+    const res = await say({ text: 'Hello' });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['x-speak-cut-off']).toBe('true');
   });
 
   it('uses the configured voice, unless the request names one', async () => {
@@ -144,7 +153,7 @@ describe('POST /speak', () => {
     installModel();
     const finish: (() => void)[] = [];
     speak.mockImplementation(() => new Promise(resolve => {
-      finish.push(() => resolve({ pcm: [], sampleRate: 24_000 }));
+      finish.push(() => resolve({ pcm: [], sampleRate: 24_000, cutOff: false }));
     }));
     const both = Promise.all([say({ text: 'One' }), say({ text: 'Two' })]);
     await vi.waitFor(async () => expect((await server.inject('/status')).json()).toEqual({ status: 'loading', queue_depth: 1 }));
@@ -192,7 +201,7 @@ describe('streaming', () => {
       onAudio!(Buffer.from('first'), 24_000);
       await new Promise<void>(resolve => { finish = resolve; });
       onAudio!(Buffer.from('second'), 24_000);
-      return { pcm: [], sampleRate: 24_000 };
+      return { pcm: [], sampleRate: 24_000, cutOff: false };
     });
     const res = await start();
     expect(res.headers.get('content-type')).toBe('audio/pcm;rate=24000;channels=1');

@@ -28,6 +28,7 @@ const speak = async (text: string, voice: string, language = 'en') => {
 };
 
 beforeEach(() => {
+  vi.stubEnv('NODE_EXTRA_CA_CERTS', ''); // a wrong path here makes Node print a warning, which could hide the program's own message
   chmodSync(zonosProgram, 0o755);
   dir = mkdtempSync(join(tmpdir(), 'speak-zonos-'));
   vi.stubEnv('FAKE_ZONOS_LOG', join(dir, 'log'));

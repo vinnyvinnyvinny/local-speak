@@ -21,6 +21,9 @@ const FRAMES_AFTER_END = 1;
 const FRAMES_AFTER_END_SHORT = 3;
 const SHORT_WORDS = 4;
 
+/** How many times to try a passage. Sometimes the model falls silent partway and never says it is done. */
+const ATTEMPTS = 3;
+
 const floats = (data: Float32Array, dims: number[]) => new ort.Tensor('float32', data, dims);
 const integers = (data: number[], dims: number[]) => new ort.Tensor('int64', BigInt64Array.from(data, BigInt), dims);
 
@@ -52,7 +55,7 @@ export class PhononTokenizer {
   }
 }
 
-class PhononEngine implements SpeechEngine {
+export class PhononEngine implements SpeechEngine {
   readonly sampleRate = SAMPLE_RATE;
   private readonly cacheNames: string[];
 
@@ -67,7 +70,10 @@ class PhononEngine implements SpeechEngine {
   async *speak(text: string, voicePath: string): AsyncIterable<SpeechPart> {
     const prompt = await this.loadVoice(voicePath);
     for (const passage of splitText(spellOut(text), PASSAGE_TOKENS, t => this.tokenizer.encode(t).length)) {
-      yield await this.speakPassage(passage, prompt);
+      let part = await this.speakPassage(passage, prompt);
+      // Each attempt comes out differently, so another one is nearly always whole.
+      for (let attempt = 1; part.cutOff && attempt < ATTEMPTS; attempt++) part = await this.speakPassage(passage, prompt);
+      yield part;
     }
   }
 

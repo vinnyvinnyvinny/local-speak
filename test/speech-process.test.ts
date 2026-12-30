@@ -25,6 +25,13 @@ it('collects the audio in order, and keeps the model for the next job', async ()
   expect(pidOf(speech)).toBe(pid);
 });
 
+it('says when a passage was cut off, for that job only', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  expect((await speech.speak({ ...job, text: 'cut off' })).cutOff).toBe(true);
+  expect(warn).toHaveBeenCalledOnce();
+  expect((await speech.speak({ ...job, text: 'hello' })).cutOff).toBe(false);
+});
+
 it.each([0, 1])('unloads the model after %i idle seconds, as asked', async modelTtl => {
   vi.spyOn(console, 'log').mockImplementation(() => {});
   await speech.speak({ ...job, text: 'hello', modelTtl });

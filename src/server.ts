@@ -429,6 +429,7 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
       return await reply
         .type(FORMATS[format].contentType(spoken.sampleRate))
         .header('X-Speak-Duration-Ms', durationMs(spoken.pcm.reduce((sum, part) => sum + part.length, 0), spoken.sampleRate))
+        .header('X-Speak-Cut-Off', String(spoken.cutOff))
         .send(audio);
     } catch (err) {
       if (err instanceof ClientGoneError) return reply.hijack();

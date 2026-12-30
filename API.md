@@ -99,6 +99,7 @@ Response headers:
 |--------|---------|
 | `X-Speak-Model`, `X-Speak-Voice` | What was used |
 | `X-Speak-Duration-Ms` | Length of the audio. Left out when streaming |
+| `X-Speak-Cut-Off` | `true` if the end of a sentence may be missing, so it is worth asking again. Otherwise `false`. Left out when streaming, where only the service's log says so |
 
 The same text sounds slightly different each time.
 

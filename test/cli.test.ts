@@ -59,6 +59,14 @@ it.each([
   expect(readFileSync(output, 'utf-8')).toBe('the audio');
 });
 
+it('say warns when some of the text may be missing', async () => {
+  answers['POST /speak'] = (_req, res) => {
+    res.setHeader('x-speak-cut-off', 'true');
+    res.end('the audio');
+  };
+  expect(await speak(['say', 'Hello', '-o', join(dir, 'a.wav')])).toMatchObject({ code: 0, err: expect.stringContaining('may be missing') });
+});
+
 it('say reads standard input, and saves nothing after an error', async () => {
   let sent: { text?: string } = {};
   answers['POST /speak'] = async (req, res) => {
