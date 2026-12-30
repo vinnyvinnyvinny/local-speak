@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.10.0
+
+- `GET /voices/:id/recording` gives back the recording of a voice you added, for backups. It needs the main key.
+- **If other devices can connect, the service now needs a key to start.** That is with `BIND_ADDRESS=0.0.0.0`, and the new `docker-compose.yml`. To let anyone who can connect do everything, as before, set `API_KEY=open`.
+- Without a key, the log now says so if other devices may be able to connect.
+- In [local-ai-kit](https://github.com/vinnyvinnyvinny/local-ai-kit), a main key that was left empty no longer turns off the shared one. Only `open` does.
+
 ## 1.9.0
 
 - In [local-ai-kit](https://github.com/vinnyvinnyvinny/local-ai-kit), the keys that all the tools share now work here even if this tool has its own. Before, its own replaced them. Outside the kit, nothing changes.

@@ -17,7 +17,7 @@ It is part of [local-ai-kit](https://github.com/vinnyvinnyvinny/local-ai-kit), t
 In a new folder:
 
 ```bash
-curl -fO https://raw.githubusercontent.com/vinnyvinnyvinny/local-speak/v1.9.0/docker-compose.yml
+curl -fO https://raw.githubusercontent.com/vinnyvinnyvinny/local-speak/v1.10.0/docker-compose.yml
 docker compose up -d
 ```
 
@@ -190,10 +190,10 @@ Copy `.env.example` to `.env` and edit as needed, then run `docker compose up -d
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `PORT` | `9879` | Service port (the host port with Docker) |
-| `BIND_ADDRESS` | `127.0.0.1` | Host address to listen on, with Docker |
+| `BIND_ADDRESS` | `127.0.0.1` | Host address to listen on, with Docker. Another one needs an [API key](#api-key) |
 | `HOST` | `127.0.0.1` | The same, without Docker |
 | `ALLOWED_HOSTS` | — | Extra host names to accept, comma-separated |
-| `API_KEY` | — | A key that every request must send. See [API key](#api-key) |
+| `API_KEY` | — | A key that every request must send, or `open` for none. See [API key](#api-key) |
 | `READ_API_KEY` | — | A second key that can't change anything. See [Read-only key](#read-only-key) |
 | `SPEAK_MODEL` | `phonon-31m` | Default model |
 | `SPEAK_VOICE` | the model's own | Default voice: `edwin` for Phonon, `f1` for Supertonic |
@@ -258,6 +258,7 @@ Apps written for OpenAI send it this way already: put it in their API key settin
 
 - `GET /health` and the page itself stay open, so that Docker and apps can see the service is running. Neither shows your data or the key.
 - Whoever has this key can do anything the service can. For apps that only need to use it, there is a [read-only key](#read-only-key).
+- **If other devices can connect, it needs a key.** With `BIND_ADDRESS=0.0.0.0` and no key at all, the service doesn't start. If you want to let anyone who can connect do everything, set `API_KEY=open`.
 - **The key isn't encrypted on its way,** and nor is anything else. Beyond this computer, use a network you trust, or put a proxy with HTTPS in front.
 
 The `speak` command reads the same setting.
@@ -288,7 +289,7 @@ A host firewall such as `ufw` may also need to allow containers to reach the por
 
 ### From another device
 
-Set `BIND_ADDRESS=0.0.0.0` and leave `COMPOSE_FILE` commented out, as that address already covers the bridge. Unless you [set an API key](#api-key), anyone on your network can then use the service and delete models. If `SPEAK_CLONING` is on, they can also add voices, and speak with and delete everyone's. To connect by name rather than IP address, add the name to `ALLOWED_HOSTS`.
+Set `BIND_ADDRESS=0.0.0.0` and [an API key](#api-key), and leave `COMPOSE_FILE` commented out, as that address already covers the bridge. Without a key, the service doesn't start, unless you set `API_KEY=open`. Anyone on your network can then use it and delete models. If `SPEAK_CLONING` is on, they can also add voices, and speak with, download and delete everyone's. To connect by name rather than IP address, add the name to `ALLOWED_HOSTS`.
 
 ---
 
