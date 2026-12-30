@@ -32,11 +32,13 @@ export interface Speech {
   /** Mono 16-bit PCM, in order. */
   pcm: Buffer[];
   sampleRate: number;
+  /** A passage reached the model's length limit, so its ending may be missing. */
+  cutOff: boolean;
 }
 
 function run(child: ChildProcess, { signal, onLoaded, onAudio, modelTtl: _, ...request }: SpeakRequest): Promise<Speech> {
   return new Promise((resolve, reject) => {
-    const speech: Speech = { pcm: [], sampleRate: 0 };
+    const speech: Speech = { pcm: [], sampleRate: 0, cutOff: false };
     const settle = (finish: () => void) => {
       child.off('message', onMessage);
       child.off('exit', onExit);
@@ -53,7 +55,10 @@ function run(child: ChildProcess, { signal, onLoaded, onAudio, modelTtl: _, ...r
         speech.pcm.push(pcm);
         speech.sampleRate = reply.sampleRate;
         onAudio?.(pcm, reply.sampleRate);
-        if (reply.cutOff) console.warn('[speak] A passage reached the length limit, so its ending may be missing');
+        if (reply.cutOff) {
+          speech.cutOff = true;
+          console.warn('[speak] A passage reached the length limit, so its ending may be missing');
+        }
       } else if (reply.type === 'done') {
         settle(() => (signal?.aborted ? reject(signal.reason) : resolve(speech)));
       } else {

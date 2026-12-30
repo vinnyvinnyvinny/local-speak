@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.10.1
+
+- Phonon sometimes fell silent partway through a sentence or two and left out the rest. Such a passage is now tried again, up to twice.
+- `POST /speak` says whether the end of a sentence may still be missing, in the new `X-Speak-Cut-Off` header, except when streaming. `speak say` warns about it too.
+
 ## 1.10.0
 
 - `GET /voices/:id/recording` gives back the recording of a voice you added, for backups. It needs the main key.

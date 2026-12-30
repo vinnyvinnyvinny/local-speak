@@ -9,7 +9,7 @@ process.on('message', async ({ type, text }) => {
   if (text === 'telemetry') { process.send({ type: 'error', message: `off=${process.env.ORT_DISABLE_TELEMETRY}` }); return; }
   process.send({ type: 'loaded' });
   for (let i = 0; i < (text.startsWith('long') ? 500 : 2) && !cancelled; i++) {
-    process.send({ type: 'audio', pcm: Buffer.from([i, 0]), sampleRate: 1000, cutOff: false });
+    process.send({ type: 'audio', pcm: Buffer.from([i, 0]), sampleRate: 1000, cutOff: text === 'cut off' && i === 0 });
     if (text.startsWith('long')) await new Promise(resolve => setTimeout(resolve, 10));
   }
   process.send({ type: 'done' });

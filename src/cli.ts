@@ -206,6 +206,7 @@ program
     const { headers, body } = await call('POST', '/speak', { text, voice, model, language, format });
     await writeFile(output, body);
     console.log(`Saved ${Number(headers['x-speak-duration-ms']) / 1000}s of speech to ${output}`);
+    if (headers['x-speak-cut-off'] === 'true') console.warn('Some of the text may be missing from it. Try again.');
   });
 
 program.parseAsync().catch((err: unknown) => {
