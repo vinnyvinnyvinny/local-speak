@@ -2,10 +2,11 @@ import multipart from '@fastify/multipart';
 import { Mutex } from 'async-mutex';
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { existsSync, readFileSync } from 'fs';
+import { readFile } from 'fs/promises';
 import { join } from 'path';
 import type { Readable } from 'stream';
 import { refusalReason } from './access.js';
-import { accessOf, checkAccess, READS } from './access-level.js';
+import { accessOf, checkAccess, READS, noKeyWarning } from './access-level.js';
 import { downloadUntilReady } from './auto-download.js';
 import { loadConfig, type Config } from './config.js';
 import { deleteModel, downloadModel } from './download.js';
@@ -353,6 +354,13 @@ export function buildServer(config: Config, speech = new SpeechProcess()): Fasti
     return reply.status(201).send(await voices.add(name, consent as Consent, recording));
   });
 
+  // For backups. A recording is of a person, so the read-only key can't get it.
+  server.get('/voices/:id/recording', async (request, reply) => {
+    const voice = await voices.get((request.params as { id: string }).id);
+    if (!voice) throw new RequestError(404, 'unknown_voice', 'There is no added voice with this id');
+    return reply.type('audio/wav').send(await readFile(join(voices.folder(voice), RECORDING)));
+  });
+
   // Allowed even when cloning is off, so that people can always remove their voice.
   server.delete('/voices/:id', async request => speaking.runExclusive(async () => {
     const voice = await voices.get((request.params as { id: string }).id);
@@ -487,8 +495,10 @@ function stopOnSignal(server: FastifyInstance): void {
 
 export async function startServer(): Promise<void> {
   const config = await loadConfig();
+  const warning = noKeyWarning(process.env, config, config.host);
   const server = buildServer(config);
   stopOnSignal(server);
   await server.listen({ port: config.port, host: config.host });
   console.log(`[speak] Listening on ${config.host}:${config.port}, speaking with ${config.threads} processor thread${config.threads === 1 ? '' : 's'}`);
+  if (warning) console.warn(`[speak] ${warning}`);
 }

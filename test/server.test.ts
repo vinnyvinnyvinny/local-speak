@@ -341,6 +341,13 @@ describe('added voices', () => {
     expect(speak.mock.calls[1][0].voice).toBe('anna');
     expect(openAi.statusCode).toBe(200);
 
+    // What a backup keeps is enough to add the voice again.
+    const kept = await server.inject('/voices/anna/recording');
+    expect(kept.headers['content-type']).toBe('audio/wav');
+    expect((await add({ name: 'Anna again', consent: 'mine' }, kept.rawPayload)).statusCode).toBe(201);
+    expect((await server.inject({ method: 'DELETE', url: '/voices/anna-again' })).statusCode).toBe(200);
+    for (const id of ['hugh', '..%2Fanna']) expect((await server.inject(`/voices/${id}/recording`)).json().code).toBe('unknown_voice');
+
     config.cloning = false; // people can still see and remove their voice
     expect((await server.inject('/voices')).json().stored.map((v: { id: string }) => v.id)).toEqual(['anna']);
     expect((await server.inject({ method: 'DELETE', url: '/voices/anna' })).json()).toEqual({ status: 'deleted', voice: 'anna' });

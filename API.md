@@ -47,7 +47,7 @@ Every error is JSON, with a message for people in `error` and a fixed name for p
 | `403` | `read_only_key` | The request would change something, and was sent with the `READ_API_KEY` |
 | `404` | `unknown_model`, `model_not_downloaded` | From the `/models/:name` addresses, and `/v1/audio/speech` for an unknown model |
 | `404` | `not_found` | No such address |
-| `404` | `unknown_voice` | From `DELETE /voices/:id` |
+| `404` | `unknown_voice` | From the `/voices/:id` addresses |
 | `409` | `voice_exists` | The name is taken |
 | `409` | `download_in_progress` | The model is still downloading |
 | `500` | `speech_failed` | The model failed. If it keeps happening, pull it again |
@@ -225,6 +225,12 @@ Response `201`:
 ```
 
 The first request with a new voice takes a few seconds longer, while the model listens to the recording.
+
+---
+
+### GET /voices/:id/recording
+
+The recording of an added voice, as a WAV file, for backups. Needs the main key, as it is a recording of a person. To add the voice again, send it to [`POST /voices`](#post-voices) with the same `name` and `consent`, which `GET /voices` lists under `stored`.
 
 ---
 

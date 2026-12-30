@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { readKeys } from '../src/access-level.js';
+import { noKeyWarning, readKeys } from '../src/access-level.js';
 import { loadConfig } from '../src/config.js';
 import { keyRefusal, readKey } from '../src/key.js';
 import { buildServer } from '../src/server.js';
@@ -152,23 +152,42 @@ describe('read-only key', () => {
     // The kit passes on the shared ones as its own if those aren't set.
     expect(() => readKeys({ ...all, API_KEY: 'c', READ_API_KEY: 'd' })).not.toThrow();
     for (const wrong of [{ READ_API_KEY: 'c' }, { SHARED_READ_API_KEY: 'a' }, { SHARED_READ_API_KEY: 'c' }]) expect(() => readKeys({ ...all, ...wrong })).toThrow(/^READ_API_KEY must be different/);
-    expect(readKeys({ API_KEY: '', READ_API_KEY: 'd', SHARED_READ_API_KEY: 'd', OWN_KEYS: 'main' }).readApiKey).toBeNull();
+    // An empty main key never opens the service: the shared one counts.
+    expect(readKeys({ API_KEY: '', SHARED_API_KEY: 'c', OWN_KEYS: 'main' })).toMatchObject({ apiKey: 'c', sharedApiKey: 'c' });
+    expect(readKeys({ API_KEY: '', READ_API_KEY: 'd', SHARED_READ_API_KEY: 'd', OWN_KEYS: 'main' })).toMatchObject({ apiKey: null, readApiKey: 'd' });
+  });
+
+  it('only the word "open" leaves the service without a key, and only instead of a main one', () => {
+    const none = { apiKey: null, readApiKey: null, sharedApiKey: null, sharedReadApiKey: null };
+    for (const API_KEY of ['open', 'OPEN']) expect(readKeys({ API_KEY, READ_API_KEY: 'b', SHARED_API_KEY: 'c', SHARED_READ_API_KEY: 'd' })).toEqual(none);
+    // A tool's own key still counts if the shared one is "open".
+    expect(readKeys({ API_KEY: 'a', SHARED_API_KEY: 'open' })).toEqual({ ...none, apiKey: 'a' });
+    for (const name of ['READ_API_KEY', 'SHARED_READ_API_KEY']) expect(() => readKeys({ [name]: 'open' })).toThrow(`${name} can't be "open"`);
+  });
+
+  it('without a key, says so if others may connect, and refuses if it knows they can', () => {
+    const say = (env: NodeJS.ProcessEnv, host = '0.0.0.0', others = 0) => noKeyWarning(env, readKeys(env), host, others);
+    for (const BIND_ADDRESS of ['127.0.0.1', 'localhost', '::1', '[::1]']) expect(say({ BIND_ADDRESS })).toBeNull();
+    expect(say({}, '127.0.0.1')).toBeNull();
+    expect(say({})).toMatch(/^There is no key\. Anyone/);
+    for (const BIND_ADDRESS of ['0.0.0.0', '192.168.1.5', '::', '127.example.com']) {
+      expect(() => say({ BIND_ADDRESS })).toThrow(/^Other devices can connect/);
+      expect(say({ BIND_ADDRESS, API_KEY: 'open' })).toContain('as API_KEY is "open"');
+      for (const keys of [{ API_KEY: 'a' }, { READ_API_KEY: 'b' }, { API_KEY: '', SHARED_API_KEY: 'c' }]) expect(say({ BIND_ADDRESS, ...keys })).toBeNull();
+      expect(say({ BIND_ADDRESS }, '0.0.0.0', 1)).toBeNull();
+    }
   });
 
   it('is read from the settings, and must be different from the main key', async () => {
     const saved = { ...process.env };
-    const load = (API_KEY: string, OWN_KEYS = '') => {
-      Object.assign(process.env, { API_KEY, OWN_KEYS, READ_API_KEY: 'hush' });
+    const load = (API_KEY: string) => {
+      Object.assign(process.env, { API_KEY, READ_API_KEY: 'hush' });
       return loadConfig();
     };
     try {
       expect(await load('other')).toMatchObject({ apiKey: 'other', readApiKey: 'hush' });
       expect(await load('')).toMatchObject({ apiKey: null, readApiKey: 'hush' });
       await expect(load('hush')).rejects.toThrow(/^READ_API_KEY must be different(?!.*hush)/);
-      // The kit says the main key was turned off, and this one is shared.
-      expect(await load('', 'main')).toMatchObject({ apiKey: null, readApiKey: null });
-      for (const own of ['read', 'main,read']) expect(await load('', own)).toMatchObject({ readApiKey: 'hush' });
-      expect(await load('other', 'main')).toMatchObject({ readApiKey: 'hush' });
     } finally {
       process.env = saved;
     }
